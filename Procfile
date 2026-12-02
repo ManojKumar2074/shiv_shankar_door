@@ -1,1 +1,1 @@
-gunicorn shiv_shankar_door.wsgi:application
+web: python -m gunicorn shiv_shankar_door.wsgi:application
