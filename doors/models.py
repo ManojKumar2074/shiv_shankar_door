@@ -1,6 +1,12 @@
+from decimal import Decimal, ROUND_HALF_UP
+
 from django.db import models #importing models from django.db
 from django.urls import reverse #importing reverse from django.urls
 
+# Pricing rules: the server is the single source of truth, the browser only mirrors them
+MIN_BILLABLE_SQFT = Decimal('16')   # doors smaller than this are billed as 16 sq.ft
+MIN_DIMENSION_IN = Decimal('12')    # smallest accepted height/width, inches
+MAX_DIMENSION_IN = Decimal('120')   # largest accepted height/width, inches
 
 class Door(models.Model): 
     # Category choices for the door
@@ -150,6 +156,31 @@ class Door(models.Model):
     def get_category_display_list(self): # List of categories
         cat_map = dict(self.CATEGORY_CHOICES)
         return [cat_map.get(c, c.title()) for c in self.get_category_list()]
+
+    def estimate_price(self, height_in, width_in):
+        """
+        Per-sq.ft estimate for a requested size (inches).
+
+        Returns None when no per-sq.ft price applies (Pooja Room doors, doors
+        with a custom or missing rate). Raises ValueError for sizes outside the
+        supported range. Uses Decimal so money is never subject to float error.
+        """
+        if self.is_pooja() or not self.sft_rate or self.sft_rate == 'custom':
+            return None
+        height, width = Decimal(str(height_in)), Decimal(str(width_in))
+        if not (MIN_DIMENSION_IN <= height <= MAX_DIMENSION_IN
+                and MIN_DIMENSION_IN <= width <= MAX_DIMENSION_IN):
+            raise ValueError('Door size is outside the supported range.')
+        raw = height * width / Decimal(144)
+        billable = max(raw, MIN_BILLABLE_SQFT)
+        rate = Decimal(self.sft_rate)
+        return {
+            'raw_sqft': raw.quantize(Decimal('0.01')),
+            'billable_sqft': billable.quantize(Decimal('0.01')),
+            'rate': rate,
+            'price': int((billable * rate).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
+            'min_applied': raw < MIN_BILLABLE_SQFT,
+        }
 
     def get_height_list(self): # List of heights
         return [h.strip() for h in self.height.split(',') if h.strip()]

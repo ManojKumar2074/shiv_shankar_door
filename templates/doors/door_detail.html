@@ -385,7 +385,7 @@
 
                 </div>
                 <script id="doorPriceData" type="application/json">
-                {"sftRate": {{ door.sft_rate }},
+                {"sftRate": {{ door.sft_rate }}, "minSqft": {{ min_billable_sqft }},
                  "heights": [{% for h in door.get_height_list %}"{{ h }}"{% if not forloop.last %},{% endif %}{% endfor %}],
                  "widths":  [{% for w in door.get_width_list %}"{{ w }}"{% if not forloop.last %},{% endif %}{% endfor %}]}
                 </script>
@@ -477,6 +477,7 @@
                 {% endif %}
                 <form method="post" class="inquiry-form">
                     {% csrf_token %}
+                    {{ form.size_height }}{{ form.size_width }}
                     <div class="form-grid">
                         <div class="form-group">
                             <label>Full Name *</label>
@@ -632,6 +633,7 @@
 
   var data    = JSON.parse(dataEl.textContent);
   var sftRate = parseFloat(data.sftRate);
+  var minSqft = parseFloat(data.minSqft);
   var heights = data.heights;
   var widths  = data.widths;
 
@@ -651,13 +653,23 @@
   }
 
   function calculate() {
-    if (!selectedH || !selectedW) { priceResult.style.display = 'none'; return; }
+    var hInp = document.getElementById('id_size_height');
+    var wInp = document.getElementById('id_size_width');
+    if (!selectedH || !selectedW) {
+      priceResult.style.display = 'none';
+      if (hInp) hInp.value = '';
+      if (wInp) wInp.value = '';
+      return;
+    }
+    // Sent with the inquiry; the server re-prices the size itself
+    if (hInp) hInp.value = selectedH.toFixed(2);
+    if (wInp) wInp.value = selectedW.toFixed(2);
     var rawSft  = (selectedH * selectedW) / 144;
-    var billSft = rawSft < 16 ? 16 : rawSft;
+    var billSft = rawSft < minSqft ? minSqft : rawSft;
     var price   = billSft * sftRate;
     priceOutput.textContent = '₹' + Math.round(price).toLocaleString('en-IN');
     sftNote.textContent     = billSft.toFixed(2) + ' sq.ft × ₹' + sftRate + '/sq.ft'
-                              + (rawSft < 16 ? '  (min. 16 sq.ft applied)' : '');
+                              + (rawSft < minSqft ? '  (min. ' + minSqft + ' sq.ft applied)' : '');
     priceResult.style.display = 'block';
   }
 

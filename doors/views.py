@@ -15,7 +15,7 @@ import os
 import uuid
 import logging
 
-from .models import Door, Inquiry, DoorPreview
+from .models import Door, Inquiry, DoorPreview, MIN_BILLABLE_SQFT
 from .forms import InquiryForm, ContactForm, PreviewRequestForm
 
 logger = logging.getLogger(__name__)
@@ -168,6 +168,18 @@ def door_detail(request, pk):
         if form.is_valid():
             inquiry = form.save(commit=False)
             inquiry.door = door  # Link inquiry to this door
+            # Re-price the requested size on the server. Any price the browser
+            # might send is ignored; only the size is used.
+            height = form.cleaned_data.get('size_height')
+            width = form.cleaned_data.get('size_width')
+            if height and width:
+                estimate = door.estimate_price(height, width)
+                if estimate:
+                    inquiry.message += (
+                        f"\n\n[Requested size: {height:g} x {width:g} in | estimate "
+                        f"\u20b9{estimate['price']:,} = {estimate['billable_sqft']} sq.ft "
+                        f"x \u20b9{estimate['rate']}/sq.ft]"
+                    )
             inquiry.save()
             messages.success(
                 request,
@@ -187,6 +199,7 @@ def door_detail(request, pk):
         'form':          form,
         'whatsapp_url':  whatsapp_url,
         'images':        door.get_all_images(),  # Main + up to 3 extra images
+        'min_billable_sqft': MIN_BILLABLE_SQFT,
     }
     return render(request, 'doors/door_detail.html', context)
 

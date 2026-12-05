@@ -3,6 +3,18 @@ from .models import Inquiry, Door
 
 
 class InquiryForm(forms.ModelForm):
+    # Filled in by the price estimator on the door page. Not stored as columns:
+    # the view re-prices the size on the server and appends a summary line to
+    # the message, so a browser can never dictate the price.
+    size_height = forms.DecimalField(
+        required=False, min_value=12, max_value=120, max_digits=6, decimal_places=2,
+        widget=forms.HiddenInput,
+    )
+    size_width = forms.DecimalField(
+        required=False, min_value=12, max_value=120, max_digits=6, decimal_places=2,
+        widget=forms.HiddenInput,
+    )
+
     class Meta:
         model = Inquiry
         fields = ['name', 'phone', 'email', 'location', 'message']
