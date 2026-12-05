@@ -11,6 +11,8 @@ from django.http import JsonResponse
 from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.paginator import Paginator
+from django.urls import reverse
+from urllib.parse import quote
 import os
 import uuid
 import logging
@@ -185,13 +187,17 @@ def door_detail(request, pk):
                 request,
                 'Your inquiry has been received. We will contact you within 24 hours.'
             )
-            return redirect('door_detail', pk=pk)
+            # Return to the form so the visitor sees the confirmation next to it
+            return redirect(f"{reverse('door_detail', args=[pk])}#inquiryForm")
     else:
         form = InquiryForm()
 
     # Build pre-filled WhatsApp message URL for the enquire button
     whatsapp_msg = f"Hello, I'm interested in {door.name}. Please provide more details."
-    whatsapp_url = f"https://wa.me/{getattr(settings, 'WHATSAPP_NUMBER', '')}?text={whatsapp_msg}"
+    whatsapp_url = (
+        f"https://wa.me/{getattr(settings, 'WHATSAPP_NUMBER', '')}"
+        f"?text={quote(whatsapp_msg)}"
+    )
 
     context = {
         'door':          door,

@@ -276,6 +276,8 @@
 }
 </style>
 {% endblock %}
+{% block messages %}{% endblock %}
+
 {% block content %}
 
 <div class="page-hero page-hero--short">
@@ -297,7 +299,7 @@
             <div class="door-detail__gallery">
                 <div class="door-gallery">
                     <div class="door-gallery__main">
-                        <img src="{{ door.image_main.url }}" alt="{{ door.name }}" id="mainImage" class="door-gallery__main-img">
+                        <img src="{{ door.main_image_url }}" alt="{{ door.name }}" id="mainImage" class="door-gallery__main-img">
                     </div>
                     {% if images|length > 1 %}
                     <div class="door-gallery__thumbs">
@@ -371,7 +373,7 @@
                   <div class="door-size-select__group">
                     <div class="door-size-select__label">Thickness</div>
                     <div class="spec-pills">
-                      <span class="spec-pill spec-pill--active">32 mm</span>
+                      {% for t in door.get_thickness_display_list %}<span class="spec-pill spec-pill--active">{{ t }}</span>{% endfor %}
                     </div>
                   </div>
 
@@ -517,7 +519,7 @@
                 <article class="door-card">
                     <a href="{{ rdoor.get_absolute_url }}" class="door-card__link">
                         <div class="door-card__image-wrap">
-                            <img src="{{ rdoor.image_main.url }}" alt="{{ rdoor.name }}" class="door-card__image" loading="lazy">
+                            <img src="{{ rdoor.main_image_url }}" alt="{{ rdoor.name }}" class="door-card__image" loading="lazy">
                             <div class="door-card__overlay"><span class="door-card__view">View Details</span></div>
                         </div>
                         <div class="door-card__info">

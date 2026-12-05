@@ -53,6 +53,7 @@
 </nav>
 
 <!-- Messages -->
+{% block messages %}
 {% if messages %}
 <div class="messages-container">
     {% for message in messages %}
@@ -63,6 +64,7 @@
     {% endfor %}
 </div>
 {% endif %}
+{% endblock %}
 
 <!-- Main Content -->
 <main>

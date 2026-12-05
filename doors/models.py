@@ -1,6 +1,7 @@
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.db import models #importing models from django.db
+from django.templatetags.static import static
 from django.urls import reverse #importing reverse from django.urls
 
 # Pricing rules: the server is the single source of truth, the browser only mirrors them
@@ -250,8 +251,16 @@ class Door(models.Model):
     def get_finish_type_display(self): # Display finish type
         return self.get_finish_display()
 
+    @property
+    def main_image_url(self):
+        """URL of the main photo. Never raises: a door whose main photo is
+        missing shows the site logo instead of crashing the public pages."""
+        if self.image_main:
+            return self.image_main.url
+        return static('image/logo.png')
+
     def get_all_images(self): # List of images
-        images = [self.image_main]
+        images = [self.image_main] if self.image_main else []
         for img in [self.image_2, self.image_3, self.image_4]:
             if img:
                 images.append(img)
