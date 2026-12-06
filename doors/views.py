@@ -294,6 +294,7 @@ def _read_image_from_storage(
     max_input_pixels=MAX_IMAGE_INPUT_PIXELS,
     max_processing_pixels=MAX_IMAGE_PROCESSING_PIXELS,
     max_dimension=MAX_IMAGE_DIMENSION,
+    keep_alpha=False,
 ):
     """
     Read an image through Django storage without requiring
@@ -379,10 +380,25 @@ def _read_image_from_storage(
             return None
 
         image_array = np.frombuffer(image_data, dtype=np.uint8)
-        image = cv2.imdecode(image_array, cv2.IMREAD_COLOR)
+        # keep_alpha=True keeps a PNG/WebP's own transparency (product photos);
+        # the default drops it and always returns 3-channel BGR.
+        flags = cv2.IMREAD_UNCHANGED if keep_alpha else cv2.IMREAD_COLOR
+        image = cv2.imdecode(image_array, flags)
 
         if image is None:
             return None
+
+        if keep_alpha:
+            if image.dtype != np.uint8:      # e.g. 16-bit PNG
+                if not np.issubdtype(image.dtype, np.integer):
+                    return None
+                image = cv2.convertScaleAbs(image, alpha=255.0 / np.iinfo(image.dtype).max)
+            if image.ndim == 2:              # grayscale
+                image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+            elif image.shape[2] not in (3, 4):
+                image = cv2.imdecode(image_array, cv2.IMREAD_COLOR)
+                if image is None:
+                    return None
 
         height, width = image.shape[:2]
         if max_input_pixels is not None and height * width > max_input_pixels:
@@ -508,6 +524,7 @@ def process_door_preview(preview, rect):
             max_input_pixels=MAX_IMAGE_INPUT_PIXELS,
             max_processing_pixels=MAX_IMAGE_PROCESSING_PIXELS,
             max_dimension=MAX_IMAGE_DIMENSION,
+            keep_alpha=True,
         )
 
         if house_img is None or door_img is None:
@@ -521,17 +538,29 @@ def process_door_preview(preview, rect):
         pw = int((rect['w'] / 100.0) * h_width)
         ph = int((rect['h'] / 100.0) * h_height)
 
-        # Reject invalid rectangles instead of silently changing them.
+        # A box drawn right up to the photo's edge can overshoot by a pixel or
+        # two after rounding. Trim an overshoot of up to 1% of the photo size;
+        # anything larger (or a box outside the photo) is still rejected.
+        tolerance_x = max(2, int(h_width * 0.01))
+        tolerance_y = max(2, int(h_height * 0.01))
         if (
             px < 0 or py < 0 or
             pw < 1 or ph < 1 or
-            px + pw > h_width or
-            py + ph > h_height
+            px + pw > h_width + tolerance_x or
+            py + ph > h_height + tolerance_y
         ):
             return None
+        pw = min(pw, h_width - px)
+        ph = min(ph, h_height - py)
+        if pw < 1 or ph < 1:
+            return None
 
-        # Step 3: Remove white background.
-        door_bgra = remove_white_background(door_img)
+        # Step 3: Use the product photo's own transparency if it has any,
+        # otherwise cut out its white background.
+        if door_img.shape[2] == 4 and door_img[:, :, 3].min() < 250:
+            door_bgra = np.ascontiguousarray(door_img)
+        else:
+            door_bgra = remove_white_background(np.ascontiguousarray(door_img[:, :, :3]))
 
         if door_bgra is None:
             return None
