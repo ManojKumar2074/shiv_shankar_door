@@ -903,8 +903,20 @@ ul { list-style: none; }
 
 @media (max-width: 640px) {
   .dash-content { padding: 14px; }
-  .dash-topbar { padding: 0 14px; }
+  .dash-topbar { padding: 0 12px; gap: 8px; }
+  .dash-topbar__left { flex: 1; gap: 6px; }
+  .dash-topbar__right { gap: 6px; }
+  .dash-topbar__toggle { flex: 0 0 auto; }
+  .dash-breadcrumb {
+    flex-wrap: nowrap;
+    gap: 4px;
+    min-width: 0;
+    white-space: nowrap;
+    font-size: 0.72rem;
+  }
+  .dash-breadcrumb__current { overflow: hidden; text-overflow: ellipsis; }
   .dash-topbar__right .theme-toggle { display: none; }
+  .dash-topbar__right > .topbar-btn--outline:not(.theme-toggle) { display: none; }
   .sidebar__theme-toggle { display: flex; }
   .stats-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
   .dash-form { padding: 16px; }
