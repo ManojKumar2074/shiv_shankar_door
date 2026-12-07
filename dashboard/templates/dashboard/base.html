@@ -15,7 +15,7 @@
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=Playfair+Display:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="{% static 'dashboard/dashboard.css' %}?v=20261207-theme">
+<link rel="stylesheet" href="{% static 'dashboard/dashboard.css' %}?v=20261207-theme2">
 {% block extra_css %}{% endblock %}
 </head>
 <body>
@@ -64,6 +64,11 @@
   </nav>
 
   <div class="sidebar__footer">
+    <button type="button" class="sidebar__theme-toggle" id="mobileThemeToggle" data-theme-toggle aria-label="Switch to dark mode" title="Switch to dark mode" aria-pressed="false">
+      <svg class="theme-toggle__sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
+      <svg class="theme-toggle__moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20.8 13.1A8.5 8.5 0 0 1 10.9 3.2 8.6 8.6 0 1 0 20.8 13.1Z"/></svg>
+      <span data-theme-toggle-label>Dark mode</span>
+    </button>
     <div class="sidebar__user">
       <div class="sidebar__avatar">{{ request.user.username.0|upper }}</div>
       <div class="sidebar__user-info">
@@ -95,7 +100,7 @@
       </nav>
     </div>
     <div class="dash-topbar__right">
-      <button type="button" class="topbar-btn topbar-btn--outline theme-toggle" id="themeToggle" aria-label="Switch to dark mode" title="Switch to dark mode" aria-pressed="false">
+      <button type="button" class="topbar-btn topbar-btn--outline theme-toggle" id="themeToggle" data-theme-toggle aria-label="Switch to dark mode" title="Switch to dark mode" aria-pressed="false">
         <svg class="theme-toggle__sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
         <svg class="theme-toggle__moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20.8 13.1A8.5 8.5 0 0 1 10.9 3.2 8.6 8.6 0 1 0 20.8 13.1Z"/></svg>
         <span id="themeToggleLabel">Dark mode</span>
@@ -153,7 +158,7 @@
 <!-- Sidebar overlay (mobile) -->
 <div class="sidebar-overlay" id="sidebarOverlay" onclick="closeSidebar()" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:49;"></div>
 
-<script src="{% static 'dashboard/dashboard.js' %}?v=20261207-theme"></script>
+<script src="{% static 'dashboard/dashboard.js' %}?v=20261207-theme2"></script>
 {% block extra_js %}{% endblock %}
 </body>
 </html>
