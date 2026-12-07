@@ -4,6 +4,30 @@
 
 document.addEventListener('DOMContentLoaded', () => {
 
+  // Dashboard color theme preference
+  const themeToggle = document.getElementById('themeToggle');
+  const themeToggleLabel = document.getElementById('themeToggleLabel');
+  const themeRoot = document.documentElement;
+
+  const updateThemeToggle = () => {
+    const isDark = themeRoot.dataset.theme === 'dark';
+    const nextThemeLabel = isDark ? 'Light mode' : 'Dark mode';
+    themeToggle?.setAttribute('aria-pressed', String(isDark));
+    themeToggle?.setAttribute('aria-label', `Switch to ${isDark ? 'light' : 'dark'} mode`);
+    themeToggle?.setAttribute('title', `Switch to ${isDark ? 'light' : 'dark'} mode`);
+    if (themeToggleLabel) themeToggleLabel.textContent = nextThemeLabel;
+  };
+
+  updateThemeToggle();
+  themeToggle?.addEventListener('click', () => {
+    const nextTheme = themeRoot.dataset.theme === 'dark' ? 'light' : 'dark';
+    themeRoot.dataset.theme = nextTheme;
+    try {
+      localStorage.setItem('dashboard-theme', nextTheme);
+    } catch (error) {}
+    updateThemeToggle();
+  });
+
   // ── Sidebar toggle (mobile) ───────────────────────────────
   const toggle = document.getElementById('sidebarToggle');
   const sidebar = document.getElementById('sidebar');

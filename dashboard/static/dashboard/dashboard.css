@@ -40,6 +40,72 @@
   --transition:    0.18s ease;
 }
 
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --gold:          #c9a961;
+  --gold-light:    #e2c77f;
+  --gold-dark:     #d4b76c;
+  --gold-pale:     #302a1d;
+  --gold-border:   #66572e;
+  --dark:          #10100f;
+  --dark-2:        #191918;
+  --dark-3:        #242321;
+  --text:          #eeeae3;
+  --text-muted:    #b8b1a8;
+  --text-light:    #999188;
+  --border:        #3c3933;
+  --bg:            #171716;
+  --bg-2:          #22211f;
+  --white:         #292826;
+  --red-light:     #3a211f;
+  --red-border:    #75403a;
+  --green-light:   #1d3428;
+  --green-border:  #35644a;
+  --blue-light:    #202e49;
+  --blue-border:   #3c527b;
+  --shadow-sm:     0 1px 3px rgba(0,0,0,0.24);
+  --shadow:        0 2px 8px rgba(0,0,0,0.28);
+  --shadow-md:     0 6px 20px rgba(0,0,0,0.34);
+}
+
+:root[data-theme="dark"] .status-badge--contacted {
+  background: #382e1b;
+  color: #e5c675;
+  border-color: #66572e;
+}
+
+:root[data-theme="dark"] .modal__icon {
+  background: var(--red-light);
+}
+
+:root[data-theme="dark"] .modal__icon svg {
+  color: #e38e83;
+}
+
+:root[data-theme="dark"] .btn--primary,
+:root[data-theme="dark"] .topbar-btn--primary {
+  color: #1a1711;
+}
+
+:root[data-theme="dark"] .btn--primary svg,
+:root[data-theme="dark"] .topbar-btn--primary svg {
+  color: currentColor;
+}
+
+:root[data-theme="dark"] .btn--danger {
+  color: #fff;
+}
+
+:root[data-theme="dark"] .theme-toggle {
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.theme-toggle { gap: 8px; white-space: nowrap; }
+.theme-toggle__moon { display: none; }
+:root[data-theme="dark"] .theme-toggle__sun { display: none; }
+:root[data-theme="dark"] .theme-toggle__moon { display: block; }
+
 /* ── Reset ────────────────────────────────────────────────── */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 body {
