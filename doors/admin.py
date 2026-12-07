@@ -18,7 +18,8 @@ class DoorAdmin(admin.ModelAdmin):
             'fields': ('material', 'finish_type', 'width', 'height', 'thickness')
         }),
         ('Pricing', {
-            'fields': ('price_min', 'price_max')
+            'fields': ('sft_rate', 'price_min'),
+            'description': 'Rate per sq.ft for normal doors; fixed price (price_min) for Pooja Room doors.'
         }),
         ('Images', {
             'fields': ('image_main', 'preview_main_image', 'image_2', 'image_3', 'image_4')

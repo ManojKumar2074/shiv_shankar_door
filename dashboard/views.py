@@ -1,53 +1,98 @@
-import os
-import shutil
+import logging
+
+from django.core.cache import cache
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib.auth import authenticate, login, logout
-from django.contrib.auth.decorators import login_required
 from django.contrib import messages
 from django.db.models import Q, Count
 from django.core.paginator import Paginator
 from django.http import JsonResponse
 from django.views.decorators.http import require_POST
-from django.conf import settings
 from django.utils import timezone
+from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
 
 from doors.models import Door, Inquiry
+from .decorators import staff_required
 from .forms import DoorProductForm
+from .models import DashboardSession
+
+
+logger = logging.getLogger(__name__)
+
+LOGIN_MAX_ATTEMPTS = 5
+LOGIN_LOCK_SECONDS = 15 * 60
 
 
 # ─────────────────────────────────────────────
 #  AUTH
 # ─────────────────────────────────────────────
 
+def _safe_next_url(request):
+    """Return ?next= only if it points back to THIS site; otherwise the dashboard home."""
+    candidate = request.POST.get('next') or request.GET.get('next') or ''
+    if candidate and url_has_allowed_host_and_scheme(
+        candidate,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        return candidate
+    return reverse('dashboard_home')
+
 def dashboard_login(request):
-    if request.user.is_authenticated:
+    if request.user.is_authenticated and request.user.is_staff:
         return redirect('dashboard_home')
 
     if request.method == 'POST':
         username = request.POST.get('username', '').strip()
         password = request.POST.get('password', '')
+        throttle_key = f'dash-login:{username.lower()[:150]}'
+
+        attempts = cache.get(throttle_key, 0)
+        if attempts >= LOGIN_MAX_ATTEMPTS:
+            messages.error(
+                request,
+                'Too many failed login attempts. Please try again in 15 minutes.',
+            )
+            return render(request, 'dashboard/login.html', status=429)
+
         user = authenticate(request, username=username, password=password)
+
         if user and user.is_staff:
+            cache.delete(throttle_key)
             login(request, user)
-            # Log session
+
+            # Log successful dashboard login
             try:
-                from .models import DashboardSession
                 DashboardSession.objects.create(
                     user=user,
                     ip_address=_get_client_ip(request),
                     user_agent=request.META.get('HTTP_USER_AGENT', '')[:500],
                 )
             except Exception:
-                pass
-            next_url = request.GET.get('next', 'dashboard_home')
-            messages.success(request, f'Welcome back, {user.first_name or user.username}!')
-            return redirect(next_url)
+                logger.exception(
+                    'Could not write dashboard login audit row'
+                )
+            messages.success(
+                request,
+                f'Welcome back, {user.first_name or user.username}!'
+            )
+            return redirect(_safe_next_url(request))
+
         else:
-            messages.error(request, 'Invalid credentials or insufficient permissions.')
+            cache.add(throttle_key, 0, LOGIN_LOCK_SECONDS)
+            try:
+                cache.incr(throttle_key)
+            except ValueError:
+                cache.set(throttle_key, 1, LOGIN_LOCK_SECONDS)
+            messages.error(
+                request,
+                'Invalid credentials or insufficient permissions.'
+            )
 
     return render(request, 'dashboard/login.html')
 
-
+@require_POST
 def dashboard_logout(request):
     logout(request)
     messages.info(request, 'You have been signed out.')
@@ -56,8 +101,10 @@ def dashboard_logout(request):
 
 def _get_client_ip(request):
     x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
+
     if x_forwarded_for:
         return x_forwarded_for.split(',')[0].strip()
+
     return request.META.get('REMOTE_ADDR')
 
 
@@ -65,7 +112,7 @@ def _get_client_ip(request):
 #  DASHBOARD HOME
 # ─────────────────────────────────────────────
 
-@login_required(login_url='dashboard_login')
+@staff_required
 def dashboard_home(request):
     total_products = Door.objects.count()
     featured_count = Door.objects.filter(is_featured=True).count()
@@ -78,10 +125,15 @@ def dashboard_home(request):
         .annotate(count=Count('id'))
         .order_by('-count')
     )
+
     # Recent products
     recent_products = Door.objects.order_by('-created_at')[:5]
+
     # Recent inquiries
-    recent_inquiries = Inquiry.objects.select_related('door').order_by('-created_at')[:5]
+    recent_inquiries = (
+        Inquiry.objects.select_related('door')
+        .order_by('-created_at')[:5]
+    )
 
     context = {
         'total_products': total_products,
@@ -93,6 +145,7 @@ def dashboard_home(request):
         'recent_inquiries': recent_inquiries,
         'page_title': 'Dashboard',
     }
+
     return render(request, 'dashboard/home.html', context)
 
 
@@ -100,30 +153,35 @@ def dashboard_home(request):
 #  PRODUCT LIST
 # ─────────────────────────────────────────────
 
-@login_required(login_url='dashboard_login')
+@staff_required
 def product_list(request):
     products = Door.objects.all()
 
     # Search
     search = request.GET.get('search', '').strip()
+
     if search:
         products = products.filter(
-            Q(name__icontains=search) | Q(description__icontains=search)
+            Q(name__icontains=search) |
+            Q(description__icontains=search)
         )
 
     # Category filter — icontains because category is comma-separated
     # e.g. "bedroom,main_entrance,office" — must match partial too
     category = request.GET.get('category', '')
+
     if category:
         products = products.filter(category__icontains=category)
 
     # Material filter
     material = request.GET.get('material', '')
+
     if material:
         products = products.filter(material=material)
 
     # Featured filter
     featured = request.GET.get('featured', '')
+
     if featured == '1':
         products = products.filter(is_featured=True)
     elif featured == '0':
@@ -131,11 +189,21 @@ def product_list(request):
 
     # Sort
     sort = request.GET.get('sort', '-created_at')
-    valid_sorts = ['name', '-name', 'price_min', '-price_min', 'created_at', '-created_at']
+
+    valid_sorts = [
+        'name',
+        '-name',
+        'price_min',
+        '-price_min',
+        'created_at',
+        '-created_at',
+    ]
+
     if sort in valid_sorts:
         products = products.order_by(sort)
 
     total = products.count()
+
     paginator = Paginator(products, 12)
     page = request.GET.get('page', 1)
     products_page = paginator.get_page(page)
@@ -152,6 +220,7 @@ def product_list(request):
         'materials': Door.MATERIAL_CHOICES,
         'page_title': 'Products',
     }
+
     return render(request, 'dashboard/product_list.html', context)
 
 
@@ -159,16 +228,27 @@ def product_list(request):
 #  PRODUCT ADD
 # ─────────────────────────────────────────────
 
-@login_required(login_url='dashboard_login')
+@staff_required
 def product_add(request):
     if request.method == 'POST':
         form = DoorProductForm(request.POST, request.FILES)
+
         if form.is_valid():
             product = form.save(commit=True)
-            messages.success(request, f'✓ "{product.name}" has been added to your collection.')
+
+            messages.success(
+                request,
+                f'✓ "{product.name}" has been added to your collection.'
+            )
+
             return redirect('dashboard_products')
+
         else:
-            messages.error(request, 'Please fix the errors below before saving.')
+            messages.error(
+                request,
+                'Please fix the errors below before saving.'
+            )
+
     else:
         form = DoorProductForm()
 
@@ -177,6 +257,7 @@ def product_add(request):
         'page_title': 'Add New Product',
         'action': 'add',
     }
+
     return render(request, 'dashboard/product_form.html', context)
 
 
@@ -184,18 +265,33 @@ def product_add(request):
 #  PRODUCT EDIT
 # ─────────────────────────────────────────────
 
-@login_required(login_url='dashboard_login')
+@staff_required
 def product_edit(request, pk):
     product = get_object_or_404(Door, pk=pk)
 
     if request.method == 'POST':
-        form = DoorProductForm(request.POST, request.FILES, instance=product)
+        form = DoorProductForm(
+            request.POST,
+            request.FILES,
+            instance=product
+        )
+
         if form.is_valid():
             product = form.save(commit=True)
-            messages.success(request, f'✓ "{product.name}" has been updated.')
+
+            messages.success(
+                request,
+                f'✓ "{product.name}" has been updated.'
+            )
+
             return redirect('dashboard_products')
+
         else:
-            messages.error(request, 'Please fix the errors below before saving.')
+            messages.error(
+                request,
+                'Please fix the errors below before saving.'
+            )
+
     else:
         form = DoorProductForm(instance=product)
 
@@ -206,6 +302,7 @@ def product_edit(request, pk):
         'action': 'edit',
         'existing_images': product.get_all_images(),
     }
+
     return render(request, 'dashboard/product_form.html', context)
 
 
@@ -213,22 +310,56 @@ def product_edit(request, pk):
 #  PRODUCT DELETE
 # ─────────────────────────────────────────────
 
-@login_required(login_url='dashboard_login')
+@staff_required
 @require_POST
 def product_delete(request, pk):
     product = get_object_or_404(Door, pk=pk)
     name = product.name
 
-    # Remove door's media folder
-    door_dir = os.path.join(settings.MEDIA_ROOT, 'doors', f'door_{pk}')
-    if os.path.exists(door_dir):
-        shutil.rmtree(door_dir, ignore_errors=True)
+    # Collect unique image files before deleting the database record.
+    images_to_delete = []
+    seen_images = set()
 
+    for field_name in ('image_main', 'image_2', 'image_3', 'image_4'):
+        image = getattr(product, field_name)
+
+        if image and image.name:
+            storage = image.storage
+            storage_name = image.name
+            image_key = (id(storage), storage_name)
+
+            if image_key not in seen_images:
+                seen_images.add(image_key)
+                images_to_delete.append(
+                    (storage, storage_name, field_name)
+                )
+
+    # Delete files through Django's storage backend.
+    for storage, storage_name, field_name in images_to_delete:
+        try:
+            storage.delete(storage_name)
+        except Exception:
+            logger.exception(
+                'Could not delete %s for door pk=%s, storage_name=%s',
+                field_name,
+                pk,
+                storage_name,
+            )
+
+    # Delete the database record.
     product.delete()
-    messages.success(request, f'"{name}" has been removed from your collection.')
+
+    messages.success(
+        request,
+        f'"{name}" has been removed from your collection.'
+    )
 
     if request.headers.get('x-requested-with') == 'XMLHttpRequest':
-        return JsonResponse({'success': True, 'message': f'"{name}" deleted.'})
+        return JsonResponse({
+            'success': True,
+            'message': f'"{name}" deleted.'
+        })
+
     return redirect('dashboard_products')
 
 
@@ -236,30 +367,62 @@ def product_delete(request, pk):
 #  IMAGE MANAGEMENT
 # ─────────────────────────────────────────────
 
-@login_required(login_url='dashboard_login')
+@staff_required
 @require_POST
 def remove_image(request, pk, slot):
-    """Remove a specific image slot from a product."""
+    """Remove a secondary image through Django's storage backend."""
+
     product = get_object_or_404(Door, pk=pk)
+
     slot_map = {
         'main': 'image_main',
         '2': 'image_2',
         '3': 'image_3',
         '4': 'image_4',
     }
-    field_name = slot_map.get(str(slot))
-    if not field_name:
-        return JsonResponse({'success': False, 'error': 'Invalid slot'}, status=400)
 
-    field = getattr(product, field_name)
-    if field:
-        # Delete the actual file
+    field_name = slot_map.get(str(slot))
+
+    if not field_name:
+        return JsonResponse(
+            {'success': False, 'error': 'Invalid slot'},
+            status=400
+        )
+
+    # The main image is required.
+    if field_name == 'image_main':
+        return JsonResponse(
+            {
+                'success': False,
+                'error': 'The main photo is required. Upload a new one to replace it.'
+            },
+            status=400,
+        )
+
+    image = getattr(product, field_name)
+
+    if image and image.name:
         try:
-            if os.path.exists(field.path):
-                os.remove(field.path)
+            image.storage.delete(image.name)
+
         except Exception:
-            pass
+            logger.exception(
+                'Could not remove image for door pk=%s, field=%s, storage_name=%s',
+                pk,
+                field_name,
+                image.name,
+            )
+
+            return JsonResponse(
+                {
+                    'success': False,
+                    'error': 'Could not remove the image. Please try again.'
+                },
+                status=500,
+            )
+
         setattr(product, field_name, None)
+
         product.save(update_fields=[field_name])
 
     return JsonResponse({'success': True})
@@ -269,18 +432,22 @@ def remove_image(request, pk, slot):
 #  INQUIRY MANAGEMENT
 # ─────────────────────────────────────────────
 
-@login_required(login_url='dashboard_login')
+@staff_required
 def inquiry_list(request):
     inquiries = Inquiry.objects.select_related('door').all()
 
     status_filter = request.GET.get('status', '')
+
     if status_filter:
         inquiries = inquiries.filter(status=status_filter)
 
     search = request.GET.get('search', '').strip()
+
     if search:
         inquiries = inquiries.filter(
-            Q(name__icontains=search) | Q(phone__icontains=search) | Q(message__icontains=search)
+            Q(name__icontains=search) |
+            Q(phone__icontains=search) |
+            Q(message__icontains=search)
         )
 
     paginator = Paginator(inquiries, 20)
@@ -295,20 +462,28 @@ def inquiry_list(request):
         'search': search,
         'page_title': 'Customer Inquiries',
     }
+
     return render(request, 'dashboard/inquiry_list.html', context)
 
 
-@login_required(login_url='dashboard_login')
+@staff_required
 @require_POST
 def inquiry_update_status(request, pk):
     inquiry = get_object_or_404(Inquiry, pk=pk)
+
     new_status = request.POST.get('status')
     valid = [s[0] for s in Inquiry.STATUS_CHOICES]
+
     if new_status in valid:
         inquiry.status = new_status
         inquiry.save(update_fields=['status'])
+
         if request.headers.get('x-requested-with') == 'XMLHttpRequest':
-            return JsonResponse({'success': True, 'status': new_status})
+            return JsonResponse({
+                'success': True,
+                'status': new_status
+            })
+
     return redirect('dashboard_inquiries')
 
 

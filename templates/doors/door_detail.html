@@ -276,6 +276,8 @@
 }
 </style>
 {% endblock %}
+{% block messages %}{% endblock %}
+
 {% block content %}
 
 <div class="page-hero page-hero--short">
@@ -297,7 +299,7 @@
             <div class="door-detail__gallery">
                 <div class="door-gallery">
                     <div class="door-gallery__main">
-                        <img src="{{ door.image_main.url }}" alt="{{ door.name }}" id="mainImage" class="door-gallery__main-img">
+                        <img src="{{ door.main_image_url }}" alt="{{ door.name }}" id="mainImage" class="door-gallery__main-img">
                     </div>
                     {% if images|length > 1 %}
                     <div class="door-gallery__thumbs">
@@ -371,7 +373,7 @@
                   <div class="door-size-select__group">
                     <div class="door-size-select__label">Thickness</div>
                     <div class="spec-pills">
-                      <span class="spec-pill spec-pill--active">32 mm</span>
+                      {% for t in door.get_thickness_display_list %}<span class="spec-pill spec-pill--active">{{ t }}</span>{% endfor %}
                     </div>
                   </div>
 
@@ -385,7 +387,7 @@
 
                 </div>
                 <script id="doorPriceData" type="application/json">
-                {"sftRate": {{ door.sft_rate }},
+                {"sftRate": {{ door.sft_rate }}, "minSqft": {{ min_billable_sqft }},
                  "heights": [{% for h in door.get_height_list %}"{{ h }}"{% if not forloop.last %},{% endif %}{% endfor %}],
                  "widths":  [{% for w in door.get_width_list %}"{{ w }}"{% if not forloop.last %},{% endif %}{% endfor %}]}
                 </script>
@@ -477,6 +479,7 @@
                 {% endif %}
                 <form method="post" class="inquiry-form">
                     {% csrf_token %}
+                    {{ form.size_height }}{{ form.size_width }}
                     <div class="form-grid">
                         <div class="form-group">
                             <label>Full Name *</label>
@@ -516,7 +519,7 @@
                 <article class="door-card">
                     <a href="{{ rdoor.get_absolute_url }}" class="door-card__link">
                         <div class="door-card__image-wrap">
-                            <img src="{{ rdoor.image_main.url }}" alt="{{ rdoor.name }}" class="door-card__image" loading="lazy">
+                            <img src="{{ rdoor.main_image_url }}" alt="{{ rdoor.name }}" class="door-card__image" loading="lazy">
                             <div class="door-card__overlay"><span class="door-card__view">View Details</span></div>
                         </div>
                         <div class="door-card__info">
@@ -632,6 +635,7 @@
 
   var data    = JSON.parse(dataEl.textContent);
   var sftRate = parseFloat(data.sftRate);
+  var minSqft = parseFloat(data.minSqft);
   var heights = data.heights;
   var widths  = data.widths;
 
@@ -651,13 +655,23 @@
   }
 
   function calculate() {
-    if (!selectedH || !selectedW) { priceResult.style.display = 'none'; return; }
+    var hInp = document.getElementById('id_size_height');
+    var wInp = document.getElementById('id_size_width');
+    if (!selectedH || !selectedW) {
+      priceResult.style.display = 'none';
+      if (hInp) hInp.value = '';
+      if (wInp) wInp.value = '';
+      return;
+    }
+    // Sent with the inquiry; the server re-prices the size itself
+    if (hInp) hInp.value = selectedH.toFixed(2);
+    if (wInp) wInp.value = selectedW.toFixed(2);
     var rawSft  = (selectedH * selectedW) / 144;
-    var billSft = rawSft < 16 ? 16 : rawSft;
+    var billSft = rawSft < minSqft ? minSqft : rawSft;
     var price   = billSft * sftRate;
     priceOutput.textContent = '₹' + Math.round(price).toLocaleString('en-IN');
     sftNote.textContent     = billSft.toFixed(2) + ' sq.ft × ₹' + sftRate + '/sq.ft'
-                              + (rawSft < 16 ? '  (min. 16 sq.ft applied)' : '');
+                              + (rawSft < minSqft ? '  (min. ' + minSqft + ' sq.ft applied)' : '');
     priceResult.style.display = 'block';
   }
 

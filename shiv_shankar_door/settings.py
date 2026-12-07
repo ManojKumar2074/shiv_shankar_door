@@ -1,19 +1,81 @@
 import os
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 # ── Security ──────────────────────────────────────────────
-SECRET_KEY = os.environ['SECRET_KEY']
+SECRET_KEY = os.environ.get('SECRET_KEY')
+
+if not SECRET_KEY:
+    raise ImproperlyConfigured(
+        'The SECRET_KEY environment variable is required. '
+        'Set it in Render (Environment tab) or in your local shell.'
+    )
 
 DEBUG = os.environ.get('DEBUG', 'False').lower() == 'true'
 
-ALLOWED_HOSTS = os.environ.get(
-    'ALLOWED_HOSTS',
-    'shiv-shankar-door.onrender.com'
-).split(',')
+ALLOWED_HOSTS = [
+    host.strip()
+    for host in os.environ.get(
+        'ALLOWED_HOSTS',
+        '127.0.0.1,localhost'
+    ).split(',')
+    if host.strip()
+]
 
+# Render sets RENDER_EXTERNAL_HOSTNAME automatically on web services.
+RENDER_HOST = os.environ.get('RENDER_EXTERNAL_HOSTNAME')
+
+if RENDER_HOST and RENDER_HOST not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(RENDER_HOST)
+
+# ── Production HTTPS and Security ────────────────────────
+
+ON_RENDER = (
+    os.environ.get('RENDER', '').lower() == 'true'
+    or bool(RENDER_HOST)
+)
+
+PRODUCTION_SECURITY = (
+    os.environ.get(
+        'PRODUCTION_SECURITY',
+        str(ON_RENDER)
+    ).lower() == 'true'
+)
+
+if PRODUCTION_SECURITY:
+
+    # Trust HTTPS forwarded by Render's proxy.
+    SECURE_PROXY_SSL_HEADER = (
+        'HTTP_X_FORWARDED_PROTO',
+        'https'
+    )
+
+    # Redirect HTTP requests to HTTPS.
+    SECURE_SSL_REDIRECT = (
+        os.environ.get('SECURE_SSL_REDIRECT', 'True').lower()
+        == 'true'
+    )
+
+    # Secure session and CSRF cookies.
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+
+    # Start with one hour of HSTS.
+    SECURE_HSTS_SECONDS = int(
+        os.environ.get('SECURE_HSTS_SECONDS', '3600')
+    )
+
+    # Trust HTTPS origins for CSRF protection.
+    CSRF_TRUSTED_ORIGINS = [
+        f'https://{host}'
+        for host in ALLOWED_HOSTS
+        if host not in ('*', 'localhost', '127.0.0.1')
+        and not host.startswith('.')
+    ]
 
 # ── Applications ─────────────────────────────────────────
 INSTALLED_APPS = [
@@ -204,3 +266,41 @@ LOGIN_REDIRECT_URL = '/dashboard/'
 DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
 
 FILE_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
+
+
+# ── Logging ──────────────────────────────────────────────
+# Send application errors to stdout so Render captures them.
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+
+    'formatters': {
+        'simple': {
+            'format': (
+                '%(asctime)s %(levelname)s '
+                '%(name)s: %(message)s'
+            ),
+        },
+    },
+
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'formatter': 'simple',
+        },
+    },
+
+    'root': {
+        'handlers': ['console'],
+        'level': os.environ.get('LOG_LEVEL', 'INFO'),
+    },
+
+    'loggers': {
+        'django.request': {
+            'handlers': ['console'],
+            'level': 'ERROR',
+            'propagate': False,
+        },
+    },
+}
