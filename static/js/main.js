@@ -24,20 +24,28 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // --- Intersection Observer (Reveal animations) ---
+    // --- Reveal-on-scroll animations ---
+    // Only elements BELOW the fold are hidden and animated in. Anything already
+    // visible on load is left alone (no hide-then-fade flicker), and people who
+    // prefer reduced motion get everything immediately.
     const reveals = document.querySelectorAll('.door-card, .category-card, .section__header, .philosophy-card, .material-card, .ai-how-card, .contact-detail');
-    const observer = new IntersectionObserver((entries) => {
-        entries.forEach((entry, i) => {
-            if (entry.isIntersecting) {
-                entry.target.classList.add('reveal');
-                setTimeout(() => {
-                    entry.target.classList.add('revealed');
-                }, i * 60);
-                observer.unobserve(entry.target);
+    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!reduceMotion && 'IntersectionObserver' in window) {
+        const observer = new IntersectionObserver((entries) => {
+            entries.forEach((entry, i) => {
+                if (entry.isIntersecting) {
+                    setTimeout(() => entry.target.classList.add('revealed'), i * 60);
+                    observer.unobserve(entry.target);
+                }
+            });
+        }, { threshold: 0.1 });
+        reveals.forEach(el => {
+            if (el.getBoundingClientRect().top >= window.innerHeight) {
+                el.classList.add('reveal');
+                observer.observe(el);
             }
         });
-    }, { threshold: 0.1 });
-    reveals.forEach(el => observer.observe(el));
+    }
 
     // --- Auto-dismiss messages ---
     const messages = document.querySelectorAll('.message');
@@ -47,26 +55,6 @@ document.addEventListener('DOMContentLoaded', () => {
             msg.style.transform = 'translateX(20px)';
             setTimeout(() => msg.remove(), 400);
         }, 5000);
-    });
-
-    // --- Price slider live update (gallery) ---
-    const slider = document.getElementById('priceSlider');
-    const display = document.getElementById('priceDisplay');
-    if (slider && display) {
-        slider.addEventListener('input', () => {
-            const val = parseInt(slider.value);
-            display.textContent = '₹' + val.toLocaleString('en-IN');
-        });
-    }
-
-    // --- Smooth hover for door images ---
-    document.querySelectorAll('.door-card__image-wrap').forEach(wrap => {
-        wrap.addEventListener('mouseenter', function() {
-            this.querySelector('.door-card__image').style.transform = 'scale(1.05)';
-        });
-        wrap.addEventListener('mouseleave', function() {
-            this.querySelector('.door-card__image').style.transform = 'scale(1)';
-        });
     });
 
     // --- File upload drag over ---
