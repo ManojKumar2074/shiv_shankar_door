@@ -1,6 +1,10 @@
+import os
+import re
+import uuid
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.db import models #importing models from django.db
+from django.db.models import Q
 from django.templatetags.static import static
 from django.urls import reverse #importing reverse from django.urls
 
@@ -8,6 +12,49 @@ from django.urls import reverse #importing reverse from django.urls
 MIN_BILLABLE_SQFT = Decimal('16')   # doors smaller than this are billed as 16 sq.ft
 MIN_DIMENSION_IN = Decimal('12')    # smallest accepted height/width, inches
 MAX_DIMENSION_IN = Decimal('120')   # largest accepted height/width, inches
+
+def _random_name(folder, filename):
+    """Unguessable storage name; keeps only a short, safe file extension."""
+    ext = os.path.splitext(filename or '')[1].lower()
+    if not re.fullmatch(r'\.[a-z0-9]{1,5}', ext):
+        ext = ''
+    return f'{folder}/{uuid.uuid4().hex}{ext}'
+
+
+def door_image_path(instance, filename):
+    return _random_name('doors', filename)
+
+
+def preview_house_path(instance, filename):
+    return _random_name('previews/house', filename)
+
+
+def preview_result_path(instance, filename):
+    return _random_name('previews/result', filename)
+
+
+_TOKEN_RE = re.compile(r'[A-Za-z0-9_-]{1,40}')
+
+
+class DoorQuerySet(models.QuerySet):
+    """Exact-token filters for the comma-separated multi-value columns.
+
+    ``category__icontains='office'`` also matches a future key such as
+    'home_office'. These filters match whole comma-separated tokens only
+    (spaces around commas are tolerated for rows typed in the Django admin).
+    """
+
+    def _has_token(self, field, token):
+        if not _TOKEN_RE.fullmatch(token or ''):
+            return self.none()
+        return self.filter(**{f'{field}__iregex': rf'(^|,)\s*{re.escape(token)}\s*(,|$)'})
+
+    def in_category(self, key):
+        return self._has_token('category', key)
+
+    def with_finish(self, key):
+        return self._has_token('finish_type', key)
+
 
 class Door(models.Model): 
     # Category choices for the door
@@ -81,6 +128,8 @@ class Door(models.Model):
         ('lacquered', 'Lacquered'),
     ]
 
+    objects = DoorQuerySet.as_manager()
+
     # Name of the door
     name        = models.CharField(max_length=200)
     # Category of the door
@@ -116,13 +165,13 @@ class Door(models.Model):
     )
 
     # Main image of the door
-    image_main  = models.ImageField(upload_to='doors/')
+    image_main  = models.ImageField(upload_to=door_image_path)
     # Second image of the door
-    image_2     = models.ImageField(upload_to='doors/', blank=True, null=True)
+    image_2     = models.ImageField(upload_to=door_image_path, blank=True, null=True)
     # Third image of the door
-    image_3     = models.ImageField(upload_to='doors/', blank=True, null=True)
+    image_3     = models.ImageField(upload_to=door_image_path, blank=True, null=True)
     # Fourth image of the door
-    image_4     = models.ImageField(upload_to='doors/', blank=True, null=True)
+    image_4     = models.ImageField(upload_to=door_image_path, blank=True, null=True)
     features    = models.TextField(help_text="One feature per line", blank=True)
     is_featured = models.BooleanField(default=False)
     # Created at date and time
@@ -305,9 +354,9 @@ class DoorPreview(models.Model):
     # Door of the preview
     door          = models.ForeignKey(Door, on_delete=models.CASCADE, related_name='previews')
     # House image of the preview
-    house_image   = models.ImageField(upload_to='previews/house/')
+    house_image   = models.ImageField(upload_to=preview_house_path)
     # Preview image of the preview
-    preview_image = models.ImageField(upload_to='previews/result/', blank=True, null=True)
+    preview_image = models.ImageField(upload_to=preview_result_path, blank=True, null=True)
     # Created at date and time
     created_at    = models.DateTimeField(auto_now_add=True)
 

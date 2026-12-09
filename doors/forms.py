@@ -1,5 +1,15 @@
 from django import forms
 from .models import Inquiry, Door
+from .validators import normalize_phone
+
+
+def honeypot_field():
+    """Hidden trap field. Humans never see it; naive bots fill every input."""
+    return forms.CharField(
+        required=False,
+        label='Leave this field empty',
+        widget=forms.TextInput(attrs={'tabindex': '-1', 'autocomplete': 'off'}),
+    )
 
 
 class InquiryForm(forms.ModelForm):
@@ -14,6 +24,17 @@ class InquiryForm(forms.ModelForm):
         required=False, min_value=12, max_value=120, max_digits=6, decimal_places=2,
         widget=forms.HiddenInput,
     )
+
+    website = honeypot_field()
+
+    def clean_phone(self):
+        return normalize_phone(self.cleaned_data['phone'])
+
+    def clean_message(self):
+        message = self.cleaned_data['message'].strip()
+        if len(message) > 3000:
+            raise forms.ValidationError('Please keep your message under 3000 characters.')
+        return message
 
     class Meta:
         model = Inquiry
@@ -53,106 +74,19 @@ class ContactForm(forms.Form):
     email = forms.EmailField(required=False, widget=forms.EmailInput(attrs={
         'class': 'form-control', 'placeholder': 'your@email.com'
     }))
-    message = forms.CharField(widget=forms.Textarea(attrs={
+    message = forms.CharField(max_length=3000, widget=forms.Textarea(attrs={
         'class': 'form-control', 'placeholder': 'How can we help you?', 'rows': 5
     }))
+    website = honeypot_field()
 
-class DoorProductForm(forms.ModelForm):
-    # Single plain price field for Pooja Room doors (replaces price_min / price_max)
-    pooja_price = forms.IntegerField(
-        required=False,
-        min_value=0,
-        label='Price (₹)',
-        widget=forms.NumberInput(attrs={
-            'class': 'form-control',
-            'placeholder': 'e.g. 15000',
-        }),
-        help_text='Enter the price for this Pooja Room door in ₹',
-    )
-
-    class Meta:
-        model = Door
-        fields = [
-            'name', 'category', 'material', 'description',
-            'height', 'width', 'thickness', 'finish_type',
-            'sft_rate',
-            'image_main', 'image_2', 'image_3', 'image_4',
-            'features', 'is_featured',
-        ]
-        widgets = {
-            'name': forms.TextInput(attrs={
-                'class': 'form-control', 'placeholder': 'Door product name'
-            }),
-            'category': forms.Select(attrs={'class': 'form-control'}),
-            'material': forms.Select(attrs={'class': 'form-control'}),
-            'description': forms.Textarea(attrs={
-                'class': 'form-control', 'rows': 4,
-                'placeholder': 'Describe the door design, style, and key features…'
-            }),
-            'height': forms.Select(attrs={'class': 'form-control'}),
-            'width': forms.Select(attrs={'class': 'form-control'}),
-            'thickness': forms.Select(attrs={'class': 'form-control'}),
-            'finish_type': forms.TextInput(attrs={
-                'class': 'form-control',
-                'placeholder': 'e.g. matte  or  matte,gloss'
-            }),
-            'sft_rate': forms.Select(attrs={'class': 'form-control'}),
-            'features': forms.Textarea(attrs={
-                'class': 'form-control', 'rows': 4,
-                'placeholder': 'One feature per line'
-            }),
-            'is_featured': forms.CheckboxInput(attrs={'class': 'form-check-input'}),
-        }
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-
-        # Pre-populate pooja_price from instance when editing
-        if self.instance and self.instance.pk and self.instance.is_pooja():
-            self.fields['pooja_price'].initial = self.instance.price_min
-
-        # sft_rate is only relevant for non-pooja doors — not required at field level;
-        # custom validation below handles the logic per category.
-        self.fields['sft_rate'].required = False
-
-    def clean(self):
-        cleaned_data = super().clean()
-        category = cleaned_data.get('category')
-
-        if category == 'pooja':
-            # Pooja Room: plain price field, no min/max enforced — just save to price_min
-            # sft_rate not needed
-            cleaned_data['sft_rate'] = None
-        else:
-            # Non-pooja: price fields not needed at all
-            cleaned_data['pooja_price'] = None
-
-        return cleaned_data
-
-    def save(self, commit=True):
-        instance = super().save(commit=False)
-
-        if instance.category == 'pooja':
-            # Store single price into price_min; clear price_max and sft_rate
-            price = self.cleaned_data.get('pooja_price')
-            instance.price_min = price
-            instance.price_max = None
-            instance.sft_rate = None
-        else:
-            # Non-pooja: clear pooja price fields
-            instance.price_min = None
-            instance.price_max = None
-
-        if commit:
-            instance.save()
-        return instance
-
+    def clean_phone(self):
+        return normalize_phone(self.cleaned_data['phone'])
 
 class PreviewRequestForm(forms.Form):
     """Validates everything the AI-preview endpoint receives from the browser."""
 
     MAX_UPLOAD_BYTES = 10 * 1024 * 1024
-    MAX_PIXELS = 40_000_000
+    MAX_PIXELS = 24_000_000   # ~24 MP: covers 12-24 MP phone photos; keeps decode memory bounded
     ALLOWED_FORMATS = {'JPEG', 'PNG', 'WEBP'}
 
     door_id = forms.ModelChoiceField(
@@ -192,7 +126,7 @@ class PreviewRequestForm(forms.Form):
 
         if img.width * img.height > self.MAX_PIXELS:
             raise forms.ValidationError(
-                'Photo resolution is too high. Please upload a smaller photo.'
+                'Photo resolution is too high (max about 24 megapixels). Please use a smaller photo.'
             )
 
         f.seek(0)

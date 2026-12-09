@@ -62,7 +62,7 @@ class PreviewValidationTests(TestCase):
         data.update(overrides)
         data['house_image'] = image or make_image()
 
-        def test_render(request, template_name, context):
+        def test_render(request, template_name, context, **kwargs):
             response = HttpResponse(status=200)
 
             # Capture messages without invoking Django template rendering.

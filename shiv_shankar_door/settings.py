@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
@@ -25,6 +26,12 @@ ALLOWED_HOSTS = [
     ).split(',')
     if host.strip()
 ]
+
+# Number of reverse proxies in front of the app that append to X-Forwarded-For.
+# 1 = the hosting load balancer only. Set 0 to ignore the header completely, or
+# 2 if you also put Cloudflare in front. Verify after deploy: the IP stored in
+# DashboardSession after a login must be YOUR address, not a proxy's.
+TRUSTED_PROXY_COUNT = int(os.environ.get('TRUSTED_PROXY_COUNT', '1'))
 
 # Render sets RENDER_EXTERNAL_HOSTNAME automatically on web services.
 RENDER_HOST = os.environ.get('RENDER_EXTERNAL_HOSTNAME')
@@ -86,7 +93,8 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
 
-    'doors',
+    'core',
+    'doors.apps.DoorsConfig',
     'dashboard',
 ]
 
@@ -101,6 +109,8 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'core.middleware.AdminLoginThrottleMiddleware',
+    'core.middleware.ContentSecurityPolicyMiddleware',
 ]
 
 
@@ -156,7 +166,8 @@ AUTH_PASSWORD_VALIDATORS = [
     },
     {
         'NAME':
-        'django.contrib.auth.password_validation.MinimumLengthValidator'
+        'django.contrib.auth.password_validation.MinimumLengthValidator',
+        'OPTIONS': {'min_length': 12},
     },
     {
         'NAME':
@@ -188,9 +199,21 @@ STATICFILES_DIRS = [
 
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
-STATICFILES_STORAGE = (
-    'whitenoise.storage.CompressedManifestStaticFilesStorage'
-)
+# Django 5.1+ ignores the old STATICFILES_STORAGE / DEFAULT_FILE_STORAGE
+# settings, so both backends are declared in STORAGES.
+STORAGES = {
+    'default': {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    },
+    'staticfiles': {
+        'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage',
+    },
+}
+
+# The manifest storage needs `collectstatic` to have run first. Tests (and CI)
+# must not depend on that build artifact, so use plain storage while testing.
+if 'test' in sys.argv:
+    STORAGES['staticfiles']['BACKEND'] = 'django.contrib.staticfiles.storage.StaticFilesStorage'
 
 
 # ── Media / Cloudinary ────────────────────────────────────
@@ -220,9 +243,9 @@ if USE_CLOUDINARY:
         'API_SECRET': os.environ['CLOUDINARY_API_SECRET'],
     }
 
-    DEFAULT_FILE_STORAGE = (
-        'cloudinary_storage.storage.MediaCloudinaryStorage'
-    )
+    STORAGES['default'] = {
+        'BACKEND': 'cloudinary_storage.storage.MediaCloudinaryStorage',
+    }
 
 
 # ── Django Defaults ──────────────────────────────────────
@@ -261,11 +284,47 @@ LOGIN_URL = '/dashboard/login/'
 
 LOGIN_REDIRECT_URL = '/dashboard/'
 
+# Staff sessions: 7 days instead of Django's 14-day default.
+SESSION_COOKIE_AGE = int(os.environ.get('SESSION_COOKIE_AGE', 60 * 60 * 24 * 7))
 
-# ── File Upload Limits ────────────────────────────────────
-DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
 
-FILE_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
+# ── Upload handling ───────────────────────────────────────
+# DATA_UPLOAD_MAX_MEMORY_SIZE caps non-file POST data. FILE_UPLOAD_MAX_MEMORY_SIZE
+# is only the threshold above which an upload is streamed to a temp file; it is
+# NOT a size limit. Real per-file limits are enforced in the forms
+# (doors.forms.PreviewRequestForm, dashboard.forms.DoorProductForm).
+DATA_UPLOAD_MAX_MEMORY_SIZE = 2 * 1024 * 1024
+
+FILE_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024
+
+# ── Rate limits (events per window; see core/ratelimit.py) ─
+RATE_LIMITS = {
+    'inquiry':        (5, 60 * 60),     # per client IP: 5 inquiries/hour
+    'preview':        (6, 60 * 60),     # per client IP: 6 AI previews/hour
+    'preview-global': (120, 60 * 60),   # whole site: protects the CPU if IP detection is wrong
+}
+PREVIEW_BUSY_WAIT_SECONDS = 8           # how long a request waits for the single preview slot
+
+# ── Email notifications (optional) ───────────────────────
+# Without EMAIL_HOST no email is sent (the inquiry is still saved). We do not
+# use the console backend in production because it would write customers'
+# phone numbers into the logs.
+EMAIL_BACKEND = os.environ.get('EMAIL_BACKEND', 'django.core.mail.backends.smtp.EmailBackend')
+EMAIL_TIMEOUT = 10
+EMAIL_HOST = os.environ.get('EMAIL_HOST', '')
+EMAIL_PORT = int(os.environ.get('EMAIL_PORT', '587'))
+EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
+EMAIL_USE_TLS = os.environ.get('EMAIL_USE_TLS', 'True').lower() == 'true'
+DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', EMAIL_HOST_USER or 'noreply@localhost')
+INQUIRY_NOTIFY_EMAIL = os.environ.get('INQUIRY_NOTIFY_EMAIL', '')
+
+# ── Content-Security-Policy ───────────────────────────────
+CSP_ENFORCE = os.environ.get('CSP_ENFORCE', 'False').lower() == 'true'
+
+# ── Admin URL ────────────────────────────────────────────
+# Change ADMIN_URL (e.g. 'manage-9f3k/') to move Django admin off the default path.
+ADMIN_URL = os.environ.get('ADMIN_URL', 'admin/').strip('/') + '/'
 
 
 # ── Logging ──────────────────────────────────────────────

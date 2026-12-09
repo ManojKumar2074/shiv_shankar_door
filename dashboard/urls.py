@@ -18,5 +18,6 @@ urlpatterns = [
 
     # Inquiries
     path('inquiries/',                        views.inquiry_list,          name='dashboard_inquiries'),
+    path('inquiries/export/',                 views.inquiry_export,        name='dashboard_inquiry_export'),
     path('inquiries/<int:pk>/status/',        views.inquiry_update_status, name='dashboard_inquiry_status'),
 ]

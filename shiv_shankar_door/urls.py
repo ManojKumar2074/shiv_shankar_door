@@ -19,7 +19,7 @@ class FaviconRedirectView(RedirectView):
 urlpatterns = [
     # Browsers ask for /favicon.ico by default; send them to the real icon
     path('favicon.ico', FaviconRedirectView.as_view()),
-    path('admin/', admin.site.urls),
+    path(settings.ADMIN_URL, admin.site.urls),
     path('dashboard/', include('dashboard.urls')),
     path('', include('doors.urls')),
 ]

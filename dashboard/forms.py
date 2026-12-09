@@ -1,5 +1,19 @@
 from django import forms
+from django.core.exceptions import ValidationError
+
 from doors.models import Door
+
+MAX_PRODUCT_IMAGE_BYTES = 8 * 1024 * 1024      # 8 MB per photo
+MAX_PRODUCT_IMAGE_PIXELS = 24_000_000          # ~24 megapixels
+
+
+def validate_product_image(upload):
+    """Reject oversized product photos (ImageField only checks it IS an image)."""
+    if getattr(upload, 'size', 0) > MAX_PRODUCT_IMAGE_BYTES:
+        raise ValidationError('Each photo must be 8 MB or smaller. Please compress it and try again.')
+    image = getattr(upload, 'image', None)
+    if image is not None and image.width * image.height > MAX_PRODUCT_IMAGE_PIXELS:
+        raise ValidationError('This photo has too many pixels (max about 24 megapixels). Please resize it.')
 
 
 class DoorProductForm(forms.ModelForm):
@@ -127,6 +141,8 @@ class DoorProductForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        for _name in ('image_main', 'image_2', 'image_3', 'image_4'):
+            self.fields[_name].validators.append(validate_product_image)
 
         # Pre-populate multi-select fields when editing
         if self.instance and self.instance.pk:

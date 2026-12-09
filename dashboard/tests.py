@@ -10,6 +10,7 @@ from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
+from core.models import RateLimitEvent
 from doors.models import Door
 
 from . import views
@@ -131,33 +132,87 @@ class LoginThrottleTests(TestCase):
         self.assertEqual(response.status_code, 302)
 
         self.assertEqual(
-            cache.get('dash-login:owner', 0),
+            RateLimitEvent.objects.filter(scope='dash-login').count(),
             0,
         )
 
-    def test_changing_forwarded_ip_does_not_bypass_lock(self):
+    @override_settings(TRUSTED_PROXY_COUNT=1)
+    def test_spoofed_forwarded_for_does_not_bypass_lock(self):
+        # The hosting proxy APPENDS the real client address (203.0.113.7);
+        # whatever the client puts on the left of the header is ignored.
         for i in range(5):
             self.client.post(
                 reverse('dashboard_login'),
-                {
-                    'username': 'owner',
-                    'password': 'wrong',
-                },
+                {'username': 'owner', 'password': 'wrong'},
                 HTTP_HOST='localhost',
-                HTTP_X_FORWARDED_FOR=f'10.0.0.{i}',
+                HTTP_X_FORWARDED_FOR=f'10.0.0.{i}, 203.0.113.7',
             )
 
         response = self.client.post(
             reverse('dashboard_login'),
-            {
-                'username': 'owner',
-                'password': 'wrong',
-            },
+            {'username': 'owner', 'password': 'wrong'},
             HTTP_HOST='localhost',
-            HTTP_X_FORWARDED_FOR='10.9.9.9',
+            HTTP_X_FORWARDED_FOR='10.9.9.9, 203.0.113.7',
         )
 
         self.assertEqual(response.status_code, 429)
+
+    @override_settings(TRUSTED_PROXY_COUNT=1)
+    def test_attacker_cannot_lock_the_owner_out_from_another_ip(self):
+        for _ in range(6):
+            self.client.post(
+                reverse('dashboard_login'),
+                {'username': 'owner', 'password': 'wrong'},
+                HTTP_HOST='localhost',
+                HTTP_X_FORWARDED_FOR='198.51.100.9',
+            )
+
+        response = self.client.post(
+            reverse('dashboard_login'),
+            {'username': 'owner', 'password': 'right-pass-123'},
+            HTTP_HOST='localhost',
+            HTTP_X_FORWARDED_FOR='203.0.113.7',
+        )
+
+        self.assertEqual(response.status_code, 302)
+
+    @override_settings(TRUSTED_PROXY_COUNT=1)
+    def test_one_ip_guessing_many_usernames_is_limited(self):
+        codes = [
+            self.client.post(
+                reverse('dashboard_login'),
+                {'username': f'user{i}', 'password': 'wrong'},
+                HTTP_HOST='localhost',
+                HTTP_X_FORWARDED_FOR='198.51.100.50',
+            ).status_code
+            for i in range(22)
+        ]
+
+        self.assertEqual(codes[:20], [200] * 20)
+        self.assertEqual(codes[20:], [429, 429])
+
+
+class AdminLoginThrottleTests(TestCase):
+    """The Django admin login gets the same lockout as the dashboard."""
+
+    def _post(self, password, ip='198.51.100.9'):
+        return self.client.post(
+            reverse('admin:login'),
+            {'username': 'owner', 'password': password, 'next': '/admin/'},
+            HTTP_HOST='localhost',
+            HTTP_X_FORWARDED_FOR=ip,
+        )
+
+    @override_settings(TRUSTED_PROXY_COUNT=1)
+    def test_admin_login_locks_after_five_failures(self):
+        User.objects.create_user(username='owner', password='right-pass-123', is_staff=True, is_superuser=True)
+        codes = [self._post('wrong').status_code for _ in range(7)]
+        self.assertEqual(codes, [200, 200, 200, 200, 200, 429, 429])
+
+    @override_settings(TRUSTED_PROXY_COUNT=1)
+    def test_admin_login_still_works_for_the_right_password(self):
+        User.objects.create_user(username='owner', password='right-pass-123', is_staff=True, is_superuser=True)
+        self.assertEqual(self._post('right-pass-123').status_code, 302)
 
 
 class DoorImageCleanupTests(TestCase):
@@ -216,9 +271,11 @@ class DoorImageCleanupTests(TestCase):
                     all(os.path.exists(path) for path in image_paths)
                 )
 
-                response = self.client.post(
-                    reverse('dashboard_product_delete', args=[door.pk])
-                )
+                # Files are removed when the delete commits (doors.signals).
+                with self.captureOnCommitCallbacks(execute=True):
+                    response = self.client.post(
+                        reverse('dashboard_product_delete', args=[door.pk])
+                    )
 
                 self.assertEqual(response.status_code, 302)
 

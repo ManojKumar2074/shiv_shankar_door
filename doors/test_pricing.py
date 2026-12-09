@@ -106,7 +106,7 @@ class InquiryPricingTests(TestCase):
         pooja = Door.objects.create(name='Pooja', category='pooja', sft_rate='300',
                                     price_min=25000, image_main=photo('pooja.png'))
         self.client.post(reverse('door_detail', args=[pooja.pk]), {
-            'name': 'TEST', 'phone': '1', 'message': 'hi',
+            'name': 'TEST', 'phone': '9876543210', 'message': 'hi',
             'size_height': '78', 'size_width': '30'})
         self.assertEqual(Inquiry.objects.get().message, 'hi')
 

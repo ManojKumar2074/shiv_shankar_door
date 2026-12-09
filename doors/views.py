@@ -4,18 +4,20 @@
 # about, and contact pages.
 # ============================================================
 
-from django.shortcuts import render, get_object_or_404, redirect
-from django.db.models import Q, Min, Max
-from django.contrib import messages
-from django.http import JsonResponse
-from django.conf import settings
-from django.core.files.base import ContentFile
-from django.core.paginator import Paginator
-from django.urls import reverse
-from urllib.parse import quote
-import os
-import uuid
 import logging
+import threading
+from urllib.parse import quote
+
+from django.conf import settings
+from django.contrib import messages
+from django.core.files.base import ContentFile
+from django.core.mail import send_mail
+from django.core.paginator import Paginator
+from django.db.models import Q
+from django.shortcuts import render, get_object_or_404, redirect
+from django.urls import reverse
+
+from core import ratelimit
 
 from .models import Door, Inquiry, DoorPreview, MIN_BILLABLE_SQFT
 from .forms import InquiryForm, ContactForm, PreviewRequestForm
@@ -24,9 +26,46 @@ logger = logging.getLogger(__name__)
 
 MAX_UPLOADED_HOUSE_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_EXISTING_PRODUCT_IMAGE_BYTES = 10 * 1024 * 1024
-MAX_IMAGE_INPUT_PIXELS = 40_000_000
+MAX_IMAGE_INPUT_PIXELS = 24_000_000
 MAX_IMAGE_PROCESSING_PIXELS = 8_000_000
 MAX_IMAGE_DIMENSION = 10_000
+
+# Only ONE preview is composited at a time per worker process. Each one can
+# need a few hundred MB, so unbounded concurrency could exhaust a small
+# instance. Other requests wait briefly, then get a friendly "busy" message.
+_PREVIEW_SLOT = threading.BoundedSemaphore(1)
+
+
+def _limit(scope):
+    return settings.RATE_LIMITS[scope]
+
+
+def _notify_new_inquiry(inquiry):
+    """Email the owner about a new inquiry. Never raises: a mail outage must not
+    lose the lead or break the page. Does nothing unless email is configured."""
+    if not settings.EMAIL_HOST:
+        return
+    recipient = settings.INQUIRY_NOTIFY_EMAIL or settings.BUSINESS_EMAIL
+    if not recipient:
+        return
+    clean = lambda text: ' '.join(str(text).split())
+    try:
+        send_mail(
+            subject=clean(f'New inquiry from {inquiry.name}')[:150],
+            message=(
+                f'Name: {inquiry.name}\n'
+                f'Phone: {inquiry.phone}\n'
+                f'Email: {inquiry.email or "-"}\n'
+                f'Location: {inquiry.location or "-"}\n'
+                f'Door: {inquiry.door.name if inquiry.door else "General inquiry"}\n\n'
+                f'{inquiry.message}\n'
+            ),
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[recipient],
+            fail_silently=False,
+        )
+    except Exception:
+        logger.exception('Could not send the new-inquiry email for inquiry pk=%s', inquiry.pk)
 
 
 # ── Home Page ─────────────────────────────────────────────────────────────────
@@ -41,29 +80,25 @@ def home(request):
     featured_doors = Door.objects.filter(is_featured=True)[:6]
     latest_doors   = Door.objects.all()[:8]
 
-    # Build category data — use icontains since category is comma-separated
-    # e.g. a door can belong to "main_entrance,bedroom"
-    category_data = []
-    for cat_key, cat_label in Door.CATEGORY_CHOICES:
-        doors_in_cat = Door.objects.filter(category__icontains=cat_key)
-        count = doors_in_cat.count()
-        if count > 0:
-            # Use the first door's image as the category thumbnail
-            door = doors_in_cat.first()
-            category_data.append({
-                'key':   cat_key,
-                'label': cat_label,
-                'count': count,
-                'image': door.image_main if door else None,
-            })
+    # One query for the whole category grid (was two per category). Newest
+    # first, so the first door seen for a category is its thumbnail.
+    counts, thumbs = {}, {}
+    for door in Door.objects.only('category', 'image_main'):
+        for key in door.get_category_list():
+            counts[key] = counts.get(key, 0) + 1
+            thumbs.setdefault(key, door.image_main)
+
+    category_data = [
+        {'key': key, 'label': label, 'count': counts[key], 'image': thumbs[key]}
+        for key, label in Door.CATEGORY_CHOICES
+        if counts.get(key)
+    ]
 
     context = {
         'featured_doors':    featured_doors,
         'latest_doors':      latest_doors,
         'category_data':     category_data,
         'total_doors':       Door.objects.count(),
-        'whatsapp_float_url': f"https://wa.me/{getattr(settings, 'WHATSAPP_NUMBER', '')}",
-        'business_phone_1':  getattr(settings, 'BUSINESS_PHONE_1', ''),
     }
     return render(request, 'doors/home.html', context)
 
@@ -74,62 +109,56 @@ def gallery(request):
     Renders the door collection gallery with filtering and pagination.
 
     Filters supported (via GET params):
-    - category : matches comma-separated category field using icontains
+    - category : exact category key (a door can belong to several)
     - material : exact match on material field
-    - finish   : matches comma-separated finish_type field using icontains
+    - finish   : exact finish key
     - search   : searches door name and description
-    - price_max: filters pooja doors by max fixed price
+    - price_max: Pooja doors with a fixed price at or below this amount.
+                 Doors priced per sq.ft have no fixed price and always stay.
 
     Results are paginated — 12 doors per page.
     """
     doors = Door.objects.all()
 
-    # Read filter values from GET parameters
     category  = request.GET.get('category', '')
     material  = request.GET.get('material', '')
     finish    = request.GET.get('finish', '')
-    search    = request.GET.get('search', '')
+    search    = request.GET.get('search', '').strip()[:100]
     price_max = request.GET.get('price_max', '')
 
-    # Apply filters — icontains used for comma-separated fields
     if category:
-        doors = doors.filter(category__icontains=category)
+        doors = doors.in_category(category)
     if material:
         doors = doors.filter(material=material)
     if finish:
-        doors = doors.filter(finish_type__icontains=finish)
+        doors = doors.with_finish(finish)
     if search:
         doors = doors.filter(
             Q(name__icontains=search) | Q(description__icontains=search)
         )
     if price_max:
         try:
-            doors = doors.filter(price_min__lte=int(price_max))
+            limit_value = int(price_max)
         except ValueError:
-            pass  # Ignore invalid price_max values
+            limit_value = None       # Ignore invalid price_max values
+        if limit_value is not None and 0 <= limit_value <= 100_000_000:
+            doors = doors.filter(
+                Q(price_min__lte=limit_value) | Q(price_min__isnull=True)
+            )
 
-    # Get price range for filter UI (used by price slider if enabled)
-    price_range = Door.objects.aggregate(
-        min_price=Min('price_min'),
-        max_price=Max('price_max')
-    )
-
-    # Paginate results — 12 per page
     paginator  = Paginator(doors, 12)
     page       = request.GET.get('page', 1)
     doors_page = paginator.get_page(page)
 
     # Build a reusable querystring containing every active GET filter EXCEPT
-    # 'page'. This is filter-agnostic by design — it doesn't hardcode
-    # 'category', 'material', etc., so any filter present today (or added
-    # later) is automatically preserved across pagination links.
+    # 'page', so any filter is automatically preserved across pagination links.
     querydict = request.GET.copy()
     querydict.pop('page', None)
     querystring = querydict.urlencode()
 
     context = {
         'doors':            doors_page,
-        'total_results':    doors.count(),
+        'total_results':    paginator.count,
         'categories':       Door.CATEGORY_CHOICES,
         'materials':        Door.MATERIAL_CHOICES,
         'finishes':         Door.FINISH_CHOICES,
@@ -138,7 +167,6 @@ def gallery(request):
         'current_finish':   finish,
         'current_search':   search,
         'current_price_max': price_max,
-        'price_range':      price_range,
         'querystring':      querystring,
     }
     return render(request, 'doors/gallery.html', context)
@@ -150,49 +178,60 @@ def door_detail(request, pk):
     Renders the detail page for a single door.
 
     - Shows all door specs, images, price calculator
-    - Handles inquiry form submission (POST)
+    - Handles inquiry form submission (POST), rate limited per client IP
     - Shows related doors from the same category (max 4)
     - Generates a pre-filled WhatsApp message URL
     """
     door = get_object_or_404(Door, pk=pk)
 
-    # Find related doors by matching the first category of this door
-    first_cat = door.get_category_list()[0] if door.get_category_list() else ''
+    first_cats = door.get_category_list()
     related_doors = (
-        Door.objects.filter(category__icontains=first_cat).exclude(pk=pk)[:4]
-        if first_cat
+        Door.objects.in_category(first_cats[0]).exclude(pk=pk)[:4]
+        if first_cats
         else Door.objects.exclude(pk=pk)[:4]
     )
 
-    # Handle inquiry form submission
+    status = 200
     if request.method == 'POST':
         form = InquiryForm(request.POST)
-        if form.is_valid():
-            inquiry = form.save(commit=False)
-            inquiry.door = door  # Link inquiry to this door
-            # Re-price the requested size on the server. Any price the browser
-            # might send is ignored; only the size is used.
-            height = form.cleaned_data.get('size_height')
-            width = form.cleaned_data.get('size_width')
-            if height and width:
-                estimate = door.estimate_price(height, width)
-                if estimate:
-                    inquiry.message += (
-                        f"\n\n[Requested size: {height:g} x {width:g} in | estimate "
-                        f"\u20b9{estimate['price']:,} = {estimate['billable_sqft']} sq.ft "
-                        f"x \u20b9{estimate['rate']}/sq.ft]"
-                    )
-            inquiry.save()
+        ip = ratelimit.client_ip(request)
+        limit, window = _limit('inquiry')
+        if ratelimit.is_limited('inquiry', ip, limit, window):
+            messages.error(
+                request,
+                'Too many inquiries were sent from your network. '
+                'Please try again later or contact us on WhatsApp.',
+            )
+            status = 429
+        elif form.is_valid():
+            if form.cleaned_data.get('website'):
+                logger.info('Honeypot filled on door inquiry from ip=%s; dropped', ip)
+            else:
+                inquiry = form.save(commit=False)
+                inquiry.door = door
+                # Re-price the requested size on the server. Any price the browser
+                # might send is ignored; only the size is used.
+                height = form.cleaned_data.get('size_height')
+                width = form.cleaned_data.get('size_width')
+                if height and width:
+                    estimate = door.estimate_price(height, width)
+                    if estimate:
+                        inquiry.message += (
+                            f"\n\n[Requested size: {height:g} x {width:g} in | estimate "
+                            f"\u20b9{estimate['price']:,} = {estimate['billable_sqft']} sq.ft "
+                            f"x \u20b9{estimate['rate']}/sq.ft]"
+                        )
+                inquiry.save()
+                ratelimit.record('inquiry', ip)
+                _notify_new_inquiry(inquiry)
             messages.success(
                 request,
                 'Your inquiry has been received. We will contact you within 24 hours.'
             )
-            # Return to the form so the visitor sees the confirmation next to it
             return redirect(f"{reverse('door_detail', args=[pk])}#inquiryForm")
     else:
         form = InquiryForm()
 
-    # Build pre-filled WhatsApp message URL for the enquire button
     whatsapp_msg = f"Hello, I'm interested in {door.name}. Please provide more details."
     whatsapp_url = (
         f"https://wa.me/{getattr(settings, 'WHATSAPP_NUMBER', '')}"
@@ -207,7 +246,7 @@ def door_detail(request, pk):
         'images':        door.get_all_images(),  # Main + up to 3 extra images
         'min_billable_sqft': MIN_BILLABLE_SQFT,
     }
-    return render(request, 'doors/door_detail.html', context)
+    return render(request, 'doors/door_detail.html', context, status=status)
 
 
 # ── AI Door Preview Page ──────────────────────────────────────────────────────
@@ -215,66 +254,44 @@ def ai_preview(request):
     """
     Renders the AI preview tool page.
 
-    Validates all POST data before saving anything.
-    Cleans up uploaded and generated files if processing fails.
+    Protections, in order: form validation (type, size, pixels), per-IP and
+    site-wide rate limits, and a single-slot gate so only one image is composited
+    at a time. Cleans up uploaded and generated files if processing fails.
     """
     doors = Door.objects.all()
     preview_result = None
+    status = 200
 
     if request.method == 'POST':
         form = PreviewRequestForm(request.POST, request.FILES)
 
         if form.is_valid():
-            door = form.cleaned_data['door_id']
-            house_image = form.cleaned_data['house_image']
+            ip = ratelimit.client_ip(request)
+            ip_limit, window = _limit('preview')
+            global_limit, global_window = _limit('preview-global')
 
-            rect = {
-                'x': form.cleaned_data['rect_x'],
-                'y': form.cleaned_data['rect_y'],
-                'w': form.cleaned_data['rect_w'],
-                'h': form.cleaned_data['rect_h'],
-            }
-
-            preview = DoorPreview(
-                door=door,
-                house_image=house_image,
-            )
-            preview.save()
-
-            try:
-                result_path = process_door_preview(preview, rect)
-
-                if result_path:
-                    preview.preview_image = result_path
-                    preview.save()
-                    preview_result = preview
-                else:
-                    logger.warning(
-                        'AI preview returned no result for door pk=%s',
-                        door.pk,
-                    )
-                    messages.error(
-                        request,
-                        'Preview generation failed. Please try again with a clearer photo.',
-                    )
-
-            except Exception:
-                logger.exception(
-                    'AI preview failed for door pk=%s',
-                    door.pk,
-                )
+            if (ratelimit.is_limited('preview', ip, ip_limit, window)
+                    or ratelimit.is_limited('preview-global', 'all', global_limit, global_window)):
+                logger.warning('AI preview rate limit hit for ip=%s', ip)
                 messages.error(
                     request,
-                    'Preview generation failed. Please try again with a clearer photo.',
+                    'You have used the preview tool a lot recently. '
+                    'Please try again in a little while.',
                 )
-
-            if preview_result is None:
-                if preview.preview_image:
-                    preview.preview_image.delete(save=False)
-
-                preview.house_image.delete(save=False)
-                preview.delete()
-
+                status = 429
+            elif not _PREVIEW_SLOT.acquire(timeout=settings.PREVIEW_BUSY_WAIT_SECONDS):
+                messages.error(
+                    request,
+                    'The preview tool is busy right now. Please try again in a minute.',
+                )
+                status = 503
+            else:
+                try:
+                    ratelimit.record('preview', ip)
+                    ratelimit.record('preview-global', 'all')
+                    preview_result = _run_preview(request, form)
+                finally:
+                    _PREVIEW_SLOT.release()
         else:
             for field_errors in form.errors.values():
                 for error in field_errors:
@@ -283,10 +300,53 @@ def ai_preview(request):
     context = {
         'doors': doors,
         'preview_result': preview_result,
-        'whatsapp_float_url': f"https://wa.me/{getattr(settings, 'WHATSAPP_NUMBER', '')}",
     }
 
-    return render(request, 'doors/ai_preview.html', context)
+    return render(request, 'doors/ai_preview.html', context, status=status)
+
+
+def _run_preview(request, form):
+    """Save the upload, composite the door, and return the DoorPreview (or None)."""
+    door = form.cleaned_data['door_id']
+    rect = {
+        'x': form.cleaned_data['rect_x'],
+        'y': form.cleaned_data['rect_y'],
+        'w': form.cleaned_data['rect_w'],
+        'h': form.cleaned_data['rect_h'],
+    }
+
+    preview = DoorPreview(door=door, house_image=form.cleaned_data['house_image'])
+    preview.save()
+    preview_result = None
+
+    try:
+        result_path = process_door_preview(preview, rect)
+
+        if result_path:
+            preview.preview_image = result_path
+            preview.save()
+            preview_result = preview
+        else:
+            logger.warning('AI preview returned no result for door pk=%s', door.pk)
+            messages.error(
+                request,
+                'Preview generation failed. Please try again with a clearer photo.',
+            )
+    except Exception:
+        logger.exception('AI preview failed for door pk=%s', door.pk)
+        messages.error(
+            request,
+            'Preview generation failed. Please try again with a clearer photo.',
+        )
+
+    if preview_result is None:
+        if preview.preview_image:
+            preview.preview_image.delete(save=False)
+        preview.house_image.delete(save=False)
+        preview.delete()
+
+    return preview_result
+
 
 def _read_image_from_storage(
     image_field,
@@ -690,32 +750,41 @@ def process_door_preview(preview, rect):
         return None
 
 
-# ── About Page ────────────────────────────────────────────────────────────────
-def about(request):
-    """Renders the static About / Our Story page."""
-    return render(request, 'doors/about.html')
-
-
 # ── Contact Page ──────────────────────────────────────────────────────────────
 def contact(request):
     """
     Renders the contact page with a general inquiry form.
 
     On POST: Saves a general Inquiry (no door linked) and redirects
-             back to contact page with a success message.
+             back to contact page with a success message. Rate limited per
+             client IP; a hidden honeypot field silently drops simple bots.
     On GET : Shows the empty contact form.
     """
+    status = 200
     if request.method == 'POST':
         form = ContactForm(request.POST)
-        if form.is_valid():
-            # Save general inquiry — not linked to any specific door
-            inquiry = Inquiry(
-                name    = form.cleaned_data['name'],
-                phone   = form.cleaned_data['phone'],
-                email   = form.cleaned_data.get('email', ''),
-                message = form.cleaned_data['message'],
+        ip = ratelimit.client_ip(request)
+        limit, window = _limit('inquiry')
+        if ratelimit.is_limited('inquiry', ip, limit, window):
+            messages.error(
+                request,
+                'Too many messages were sent from your network. '
+                'Please try again later or contact us on WhatsApp.',
             )
-            inquiry.save()
+            status = 429
+        elif form.is_valid():
+            if form.cleaned_data.get('website'):
+                logger.info('Honeypot filled on contact form from ip=%s; dropped', ip)
+            else:
+                inquiry = Inquiry(
+                    name    = form.cleaned_data['name'],
+                    phone   = form.cleaned_data['phone'],
+                    email   = form.cleaned_data.get('email', ''),
+                    message = form.cleaned_data['message'],
+                )
+                inquiry.save()
+                ratelimit.record('inquiry', ip)
+                _notify_new_inquiry(inquiry)
             messages.success(
                 request,
                 'Thank you for reaching out. We will get back to you shortly.'
@@ -724,12 +793,10 @@ def contact(request):
     else:
         form = ContactForm()
 
-    context = {
-        'form':              form,
-        'business_phone_1':  getattr(settings, 'BUSINESS_PHONE_1', ''),
-        'business_phone_2':  getattr(settings, 'BUSINESS_PHONE_2', ''),
-        'business_email':    getattr(settings, 'BUSINESS_EMAIL', ''),
-        'maps_url':          getattr(settings, 'MAPS_URL', '#'),
-        'whatsapp_float_url': f"https://wa.me/{getattr(settings, 'WHATSAPP_NUMBER', '')}",
-    }
-    return render(request, 'doors/contact.html', context)
+    return render(request, 'doors/contact.html', {'form': form}, status=status)
+
+
+# ── About Page ────────────────────────────────────────────────────────────────
+def about(request):
+    """Renders the static About / Our Story page."""
+    return render(request, 'doors/about.html')

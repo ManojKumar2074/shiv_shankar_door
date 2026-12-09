@@ -1,17 +1,18 @@
+import csv
 import logging
 
-from django.core.cache import cache
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib.auth import authenticate, login, logout
 from django.contrib import messages
 from django.db.models import Q, Count
 from django.core.paginator import Paginator
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.views.decorators.http import require_POST
 from django.utils import timezone
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 
+from core import ratelimit
 from doors.models import Door, Inquiry
 from .decorators import staff_required
 from .forms import DoorProductForm
@@ -20,7 +21,8 @@ from .models import DashboardSession
 
 logger = logging.getLogger(__name__)
 
-LOGIN_MAX_ATTEMPTS = 5
+LOGIN_MAX_ATTEMPTS = 5             # failures per (IP + username)
+LOGIN_IP_MAX_ATTEMPTS = 20         # failures per IP across all usernames
 LOGIN_LOCK_SECONDS = 15 * 60
 
 
@@ -46,10 +48,14 @@ def dashboard_login(request):
     if request.method == 'POST':
         username = request.POST.get('username', '').strip()
         password = request.POST.get('password', '')
-        throttle_key = f'dash-login:{username.lower()[:150]}'
+        ip = _get_client_ip(request)
 
-        attempts = cache.get(throttle_key, 0)
-        if attempts >= LOGIN_MAX_ATTEMPTS:
+        # Throttled per (IP + username) and per IP, in the database so it holds
+        # across workers and restarts. Keying on the IP as well means a stranger
+        # cannot lock the real owner out by failing logins from elsewhere.
+        pair_key = f'{ip}|{username.lower()[:150]}'
+        if (ratelimit.is_limited('dash-login', pair_key, LOGIN_MAX_ATTEMPTS, LOGIN_LOCK_SECONDS)
+                or ratelimit.is_limited('dash-login-ip', ip, LOGIN_IP_MAX_ATTEMPTS, LOGIN_LOCK_SECONDS)):
             messages.error(
                 request,
                 'Too many failed login attempts. Please try again in 15 minutes.',
@@ -59,14 +65,14 @@ def dashboard_login(request):
         user = authenticate(request, username=username, password=password)
 
         if user and user.is_staff:
-            cache.delete(throttle_key)
+            ratelimit.clear('dash-login', pair_key)
             login(request, user)
 
             # Log successful dashboard login
             try:
                 DashboardSession.objects.create(
                     user=user,
-                    ip_address=_get_client_ip(request),
+                    ip_address=ip,
                     user_agent=request.META.get('HTTP_USER_AGENT', '')[:500],
                 )
             except Exception:
@@ -80,11 +86,8 @@ def dashboard_login(request):
             return redirect(_safe_next_url(request))
 
         else:
-            cache.add(throttle_key, 0, LOGIN_LOCK_SECONDS)
-            try:
-                cache.incr(throttle_key)
-            except ValueError:
-                cache.set(throttle_key, 1, LOGIN_LOCK_SECONDS)
+            ratelimit.record('dash-login', pair_key)
+            ratelimit.record('dash-login-ip', ip)
             messages.error(
                 request,
                 'Invalid credentials or insufficient permissions.'
@@ -100,12 +103,8 @@ def dashboard_logout(request):
 
 
 def _get_client_ip(request):
-    x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
-
-    if x_forwarded_for:
-        return x_forwarded_for.split(',')[0].strip()
-
-    return request.META.get('REMOTE_ADDR')
+    """Real client IP (see core.ratelimit.client_ip for the proxy rules)."""
+    return ratelimit.client_ip(request)
 
 
 # ─────────────────────────────────────────────
@@ -166,12 +165,12 @@ def product_list(request):
             Q(description__icontains=search)
         )
 
-    # Category filter — icontains because category is comma-separated
+    # Category filter — exact token match because category is comma-separated
     # e.g. "bedroom,main_entrance,office" — must match partial too
     category = request.GET.get('category', '')
 
     if category:
-        products = products.filter(category__icontains=category)
+        products = products.in_category(category)
 
     # Material filter
     material = request.GET.get('material', '')
@@ -316,37 +315,8 @@ def product_delete(request, pk):
     product = get_object_or_404(Door, pk=pk)
     name = product.name
 
-    # Collect unique image files before deleting the database record.
-    images_to_delete = []
-    seen_images = set()
-
-    for field_name in ('image_main', 'image_2', 'image_3', 'image_4'):
-        image = getattr(product, field_name)
-
-        if image and image.name:
-            storage = image.storage
-            storage_name = image.name
-            image_key = (id(storage), storage_name)
-
-            if image_key not in seen_images:
-                seen_images.add(image_key)
-                images_to_delete.append(
-                    (storage, storage_name, field_name)
-                )
-
-    # Delete files through Django's storage backend.
-    for storage, storage_name, field_name in images_to_delete:
-        try:
-            storage.delete(storage_name)
-        except Exception:
-            logger.exception(
-                'Could not delete %s for door pk=%s, storage_name=%s',
-                field_name,
-                pk,
-                storage_name,
-            )
-
-    # Delete the database record.
+    # Deleting the row also removes its photos and any AI-preview files that
+    # cascade from it: doors.signals deletes the files once the delete commits.
     product.delete()
 
     messages.success(
@@ -490,3 +460,38 @@ def inquiry_update_status(request, pk):
 # ─────────────────────────────────────────────
 #  HELPERS
 # ─────────────────────────────────────────────
+
+# ─────────────────────────────────────────────
+#  INQUIRY CSV EXPORT
+# ─────────────────────────────────────────────
+
+def _csv_safe(value):
+    """Neutralise spreadsheet formula injection (cells starting = + - @)."""
+    text = '' if value is None else str(value)
+    return "'" + text if text[:1] in ('=', '+', '-', '@', '\t', '\r') else text
+
+
+@staff_required
+def inquiry_export(request):
+    """Download inquiries as CSV, optionally filtered with ?status=new etc."""
+    queryset = Inquiry.objects.select_related('door')
+    status = request.GET.get('status', '')
+    if status in dict(Inquiry.STATUS_CHOICES):
+        queryset = queryset.filter(status=status)
+
+    response = HttpResponse(content_type='text/csv; charset=utf-8')
+    stamp = timezone.localtime().strftime('%Y%m%d-%H%M')
+    response['Content-Disposition'] = f'attachment; filename="inquiries-{stamp}.csv"'
+    response.write('\ufeff')  # BOM so Excel opens UTF-8 correctly
+
+    writer = csv.writer(response)
+    writer.writerow(['ID', 'Received', 'Name', 'Phone', 'Email', 'Location', 'Door', 'Status', 'Message'])
+    for inq in queryset.iterator():
+        writer.writerow([
+            inq.pk,
+            timezone.localtime(inq.created_at).strftime('%Y-%m-%d %H:%M'),
+            _csv_safe(inq.name), _csv_safe(inq.phone), _csv_safe(inq.email),
+            _csv_safe(inq.location), _csv_safe(inq.door.name if inq.door else ''),
+            inq.status, _csv_safe(inq.message),
+        ])
+    return response

@@ -46,17 +46,17 @@ class DoorPageTests(TestCase):
         self.assertIn('>32 mm<', html)
 
     def test_inquiry_redirects_back_to_the_form(self):
-        response = self.client.post(self.url, {'name': 'TEST', 'phone': '1', 'message': 'hi'})
+        response = self.client.post(self.url, {'name': 'TEST', 'phone': '9876543210', 'message': 'hi'})
         self.assertRedirects(response, self.url + '#inquiryForm', fetch_redirect_response=False)
 
     def test_confirmation_is_shown_exactly_once(self):
         response = self.client.post(
-            self.url, {'name': 'TEST', 'phone': '1', 'message': 'hi'}, follow=True)
+            self.url, {'name': 'TEST', 'phone': '9876543210', 'message': 'hi'}, follow=True)
         self.assertContains(response, 'Your inquiry has been received', count=1)
 
     def test_other_pages_still_show_messages_through_the_base_template(self):
         response = self.client.post(
-            reverse('contact'), {'name': 'TEST', 'phone': '1', 'message': 'hi'}, follow=True)
+            reverse('contact'), {'name': 'TEST', 'phone': '9876543210', 'message': 'hi'}, follow=True)
         self.assertContains(response, 'Thank you for reaching out', count=1)
 
     def test_whatsapp_link_is_url_encoded(self):
@@ -88,5 +88,8 @@ class BlankMainImageTests(TestCase):
     def test_main_image_url_uses_the_photo_when_there_is_one(self):
         with tempfile.TemporaryDirectory() as tmp, override_settings(MEDIA_ROOT=tmp):
             self.door.image_main.save('real.png', photo('real.png'), save=True)
-            self.assertIn('real', self.door.main_image_url)
+            # Stored names are random (unguessable), so check it is the uploaded photo, not the logo.
+            self.assertTrue(self.door.main_image_url.endswith('.png'))
+            self.assertIn('/doors/', self.door.main_image_url)
+            self.assertNotIn('logo', self.door.main_image_url)
             self.assertEqual(len(self.door.get_all_images()), 1)
