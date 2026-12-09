@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}Shiv Shankar Door — Luxury Door Designs{% endblock %}</title>
-    <meta name="description" content="{% block description %}Premium luxury door designs crafted with precision. Explore our curated collection of main entrance, interior, and safety doors.{% endblock %}">
+    <meta name="description" content="{% block description %}Premium luxury door designs crafted with precision. Explore our curated collection of main entrance, bedroom, bathroom, office, commercial and pooja room doors.{% endblock %}">
     {% load static %}
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -102,11 +102,9 @@
                 <div class="footer__col">
                     <h4 class="footer__heading">Collections</h4>
                     <ul class="footer__list">
-                        <li><a href="{% url 'gallery' %}?category=main_entrance">Main Entrance</a></li>
-                        <li><a href="{% url 'gallery' %}?category=interior">Interior Doors</a></li>
-                        <li><a href="{% url 'gallery' %}?category=safety">Safety Doors</a></li>
-                        <li><a href="{% url 'gallery' %}?category=office">Office Doors</a></li>
-                        <li><a href="{% url 'gallery' %}?category=commercial">Commercial</a></li>
+                        {% for key, label in footer_categories %}
+                        <li><a href="{% url 'gallery' %}?category={{ key }}">{{ label }}</a></li>
+                        {% endfor %}
                     </ul>
                 </div>
                 <div class="footer__col">
@@ -131,7 +129,7 @@
     </div>
     <div class="footer__bottom">
         <div class="container">
-            <p>© 2024 Shiv Shankar Door. All rights reserved.</p>
+            <p>© {% now 'Y' %} Shiv Shankar Door. All rights reserved.</p>
             <p>Crafted with precision. Designed to last.</p>
         </div>
     </div>

@@ -210,7 +210,7 @@
             <a href="{% url 'ai_preview' %}" class="btn btn--outline">Try AI Preview</a>
         </div>
         <div class="hero__stats">
-            <div class="hero__stat"><span class="hero__stat-number">{{ total_doors }}+</span><span class="hero__stat-label">Designs</span></div>
+            <div class="hero__stat"><span class="hero__stat-number">{{ total_doors }}{% if total_doors >= 10 %}+{% endif %}</span><span class="hero__stat-label">Designs</span></div>
             <div class="hero__stat-divider"></div>
             <div class="hero__stat"><span class="hero__stat-number">500+</span><span class="hero__stat-label">Installations</span></div>
             <div class="hero__stat-divider"></div>

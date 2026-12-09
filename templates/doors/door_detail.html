@@ -615,6 +615,11 @@
 
   /* ── Keyboard support ────────────────────────────────── */
   document.addEventListener('keydown', e => {
+    // Don't steal the arrow keys while someone is typing in a form field,
+    // or when a modifier key is held (browser/OS shortcuts).
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     if (e.key === 'ArrowLeft')  navigate(-1);
     if (e.key === 'ArrowRight') navigate(1);
   });
