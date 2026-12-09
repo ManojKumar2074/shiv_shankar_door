@@ -183,7 +183,7 @@ class CleanupPreviewsFailureTests(TestCase):
         self.assertIn('Kept 1 preview', output)
 
     def test_unexpected_error_on_one_preview_does_not_stop_the_run(self):
-        first, second = self.make_old_preview(), self.make_old_preview()
+        first, _second = self.make_old_preview(), self.make_old_preview()
         real_delete = DoorPreview.delete
 
         def delete(instance, *args, **kwargs):

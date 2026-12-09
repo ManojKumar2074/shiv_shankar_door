@@ -9,7 +9,6 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from PIL import Image
 
-from core.models import RateLimitEvent
 from doors.models import Door, DoorPreview, Inquiry
 from doors.validators import normalize_phone
 from django.core.exceptions import ValidationError

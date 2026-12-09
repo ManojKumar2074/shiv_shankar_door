@@ -1,0 +1,9 @@
+# Lint rules kept deliberately small: real bugs first (pyflakes + syntax errors),
+# plus import sorting is NOT enforced to avoid noisy churn in a one-person repo.
+target-version = "py312"
+line-length = 120
+extend-exclude = ["migrations", "staticfiles"]
+
+[lint]
+select = ["E9", "F", "B006", "B008", "B904", "S102", "S307"]
+ignore = []

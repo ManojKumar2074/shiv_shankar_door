@@ -211,18 +211,6 @@ class DoorProductForm(forms.ModelForm):
             instance.price_max = None
 
         if commit:
-            if instance.pk is None:
-                # Two-step save: need pk before images can go to door_<pk>/
-                _image_fields = ['image_main', 'image_2', 'image_3', 'image_4']
-                _image_data = {f: getattr(instance, f) for f in _image_fields}
-                for f in _image_fields:
-                    setattr(instance, f, None)
-                instance.save()
-                for f in _image_fields:
-                    if _image_data[f]:
-                        setattr(instance, f, _image_data[f])
-                instance.save()
-            else:
-                instance.save()
+            instance.save()
 
         return instance

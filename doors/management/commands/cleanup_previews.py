@@ -73,6 +73,9 @@ class Command(BaseCommand):
                 f'Kept {kept} preview(s) because a file or record could not be deleted; '
                 f'they will be retried on the next run. See the log for details.'))
 
+        from core.ratelimit import purge_old
+        self.stdout.write(f'Purged {purge_old()} expired rate-limit record(s).')
+
     def _delete_preview(self, preview_id):
         """
         Delete one preview's files and then its record.

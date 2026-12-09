@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      SECRET_KEY: ci-only-not-a-secret-key-0123456789abcdef0123456789abcdef
+      DEBUG: "False"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt ruff pip-audit
+      - name: Lint (real bugs only; see ruff.toml)
+        run: ruff check .
+      - name: Django system check
+        run: python manage.py check
+      - name: Migrations are in sync with models
+        run: python manage.py makemigrations --check --dry-run
+      - name: Tests
+        run: python manage.py test
+      - name: Known vulnerabilities in pinned dependencies
+        run: pip-audit -r requirements.txt --no-deps --disable-pip

@@ -4,7 +4,6 @@ import uuid
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.db import models #importing models from django.db
-from django.db.models import Q
 from django.templatetags.static import static
 from django.urls import reverse #importing reverse from django.urls
 
@@ -181,6 +180,10 @@ class Door(models.Model):
 
     class Meta: # Meta class for the door
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['is_featured', '-created_at'], name='door_featured_created_idx'),
+            models.Index(fields=['material'], name='door_material_idx'),
+        ]
 
     def __str__(self): # String representation of the door
         return self.name
@@ -344,6 +347,9 @@ class Inquiry(models.Model):
     class Meta: # Meta class for the inquiry
         ordering = ['-created_at']
         verbose_name_plural = 'Inquiries'
+        indexes = [
+            models.Index(fields=['status', '-created_at'], name='inquiry_status_created_idx'),
+        ]
 
     def __str__(self):
         door_name = self.door.name if self.door else "General"

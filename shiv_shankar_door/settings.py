@@ -229,8 +229,8 @@ USE_CLOUDINARY = (
 
 if USE_CLOUDINARY:
 
-    import cloudinary
-    import cloudinary_storage
+    import cloudinary  # noqa: F401
+    import cloudinary_storage  # noqa: F401
 
     INSTALLED_APPS += [
         'cloudinary',

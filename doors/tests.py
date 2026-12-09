@@ -17,7 +17,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from .models import Door, DoorPreview
-from .views import _read_image_from_storage, process_door_preview
+from .services.preview import _read_image_from_storage, process_door_preview
 
 
 def make_image(fmt='JPEG', name='photo.jpg', pad=0):
@@ -556,13 +556,13 @@ class PreviewProcessingTests(TestCase):
         preview = self._create_preview()
 
         captured = {}
-        from doors.views import remove_white_background as real_remove
+        from doors.services.preview import remove_white_background as real_remove
 
         def capture_bg(image):
             captured['pixels'] = image.shape[0] * image.shape[1]
             return real_remove(image)
 
-        with patch('doors.views.remove_white_background', side_effect=capture_bg):
+        with patch('doors.services.preview.remove_white_background', side_effect=capture_bg):
             result = process_door_preview(preview, self._rect())
 
         self.assertIsNotNone(result)
