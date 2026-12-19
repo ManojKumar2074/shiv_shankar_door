@@ -31,7 +31,7 @@ class DoorPageTests(TestCase):
         self.door = Door.objects.create(
             name='Fancy & Co "Door"', category='interior', sft_rate='300',
             thickness='30', height='78', width='30', image_main=photo())
-        self.url = reverse('door_detail', args=[self.door.pk])
+        self.url = self.door.get_absolute_url()
 
     def test_thickness_shows_the_doors_real_value(self):
         html = self.client.get(self.url).content.decode()
@@ -75,7 +75,7 @@ class BlankMainImageTests(TestCase):
             name='No photo', category='interior', sft_rate='300', is_featured=True)
 
     def test_public_pages_still_load(self):
-        for url in (reverse('home'), reverse('gallery'), reverse('door_detail', args=[self.door.pk])):
+        for url in (reverse('home'), reverse('gallery'), self.door.get_absolute_url()):
             with self.subTest(url=url):
                 response = self.client.get(url)
                 self.assertEqual(response.status_code, 200)

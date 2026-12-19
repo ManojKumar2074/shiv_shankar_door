@@ -2,7 +2,11 @@ from django.contrib import admin
 from django.urls import path, include
 from django.conf import settings
 from django.conf.urls.static import static
+from django.contrib.sitemaps.views import sitemap
 from django.views.generic import RedirectView
+
+from core.views import robots_txt
+from doors.sitemaps import DoorSitemap, StaticViewSitemap
 
 
 class FaviconRedirectView(RedirectView):
@@ -19,6 +23,8 @@ class FaviconRedirectView(RedirectView):
 urlpatterns = [
     # Browsers ask for /favicon.ico by default; send them to the real icon
     path('favicon.ico', FaviconRedirectView.as_view()),
+    path('robots.txt', robots_txt, name='robots_txt'),
+    path('sitemap.xml', sitemap, {'sitemaps': {'pages': StaticViewSitemap, 'doors': DoorSitemap}}, name='django.contrib.sitemaps.views.sitemap'),
     path(settings.ADMIN_URL, admin.site.urls),
     path('dashboard/', include('dashboard.urls')),
     path('', include('doors.urls')),

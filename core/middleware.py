@@ -88,3 +88,17 @@ class ContentSecurityPolicyMiddleware:
         response = self.get_response(request)
         response.headers.setdefault(self.header, self.policy)
         return response
+
+
+class PrivateAreaNoIndexMiddleware:
+    """Tell search engines never to index the dashboard or the Django admin."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        path = request.path
+        if path.startswith('/dashboard/') or path.startswith('/' + settings.ADMIN_URL):
+            response.headers['X-Robots-Tag'] = 'noindex, nofollow'
+        return response

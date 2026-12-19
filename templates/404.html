@@ -1,0 +1,14 @@
+{% extends 'base.html' %}
+{% block title %}Page not found — Shiv Shankar Door{% endblock %}
+{% block robots %}<meta name="robots" content="noindex">{% endblock %}
+{% block content %}
+<section class="section" style="text-align:center;padding:120px 20px 100px;">
+  <div class="container">
+    <p class="section__eyebrow">Error 404</p>
+    <h1 class="section__title">We couldn&rsquo;t find that page</h1>
+    <p style="max-width:520px;margin:16px auto 32px;">The link may be old, or the door may have been removed from our collection.</p>
+    <a class="btn btn--gold" href="{% url 'gallery' %}">Browse the collection</a>
+    <a class="btn btn--outline-dark" href="{% url 'home' %}" style="margin-left:12px;">Go home</a>
+  </div>
+</section>
+{% endblock %}

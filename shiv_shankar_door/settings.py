@@ -92,6 +92,7 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'django.contrib.sitemaps',
 
     'core',
     'doors.apps.DoorsConfig',
@@ -111,6 +112,7 @@ MIDDLEWARE = [
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'core.middleware.AdminLoginThrottleMiddleware',
     'core.middleware.ContentSecurityPolicyMiddleware',
+    'core.middleware.PrivateAreaNoIndexMiddleware',
 ]
 
 
@@ -303,6 +305,7 @@ RATE_LIMITS = {
     'preview':        (6, 60 * 60),     # per client IP: 6 AI previews/hour
     'preview-global': (120, 60 * 60),   # whole site: protects the CPU if IP detection is wrong
 }
+PREVIEW_RETENTION_DAYS = int(os.environ.get('PREVIEW_RETENTION_DAYS', '7'))   # customer house photos are deleted after this
 PREVIEW_BUSY_WAIT_SECONDS = 8           # how long a request waits for the single preview slot
 
 # ── Email notifications (optional) ───────────────────────

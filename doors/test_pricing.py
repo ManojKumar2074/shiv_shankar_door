@@ -64,7 +64,7 @@ class InquiryPricingTests(TestCase):
         self.door = Door.objects.create(
             name='Teak door', category='interior', sft_rate='300',
             thickness='30', height='78', width='30', image_main=photo())
-        self.url = reverse('door_detail', args=[self.door.pk])
+        self.url = self.door.get_absolute_url()
 
     def post(self, **extra):
         data = {'name': 'TEST', 'phone': '9999999999', 'message': 'Need a quote'}

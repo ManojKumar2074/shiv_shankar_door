@@ -1,4 +1,4 @@
-{% load static %}
+{% load static seo_extras %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -6,7 +6,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}Shiv Shankar Door — Luxury Door Designs{% endblock %}</title>
     <meta name="description" content="{% block description %}Premium luxury door designs crafted with precision. Explore our curated collection of main entrance, bedroom, bathroom, office, commercial and pooja room doors.{% endblock %}">
-    {% load static %}
+    <link rel="canonical" href="{% block canonical %}{{ canonical_url }}{% endblock %}">
+    {% block robots %}{% endblock %}
+    <meta property="og:site_name" content="Shiv Shankar Door">
+    <meta property="og:locale" content="en_IN">
+    <meta property="og:type" content="{% block og_type %}website{% endblock %}">
+    <meta property="og:url" content="{% block og_url %}{{ canonical_url }}{% endblock %}">
+    <meta property="og:title" content="{% block og_title %}Shiv Shankar Door — Luxury Door Designs{% endblock %}">
+    <meta property="og:description" content="{% block og_description %}Premium luxury door designs crafted with precision.{% endblock %}">
+    <meta property="og:image" content="{% block og_image %}{{ default_share_image }}{% endblock %}">
+    <meta name="twitter:card" content="summary_large_image">
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -16,11 +25,13 @@
     <link rel="icon" type="image/png" sizes="32x32" href="{% static 'image/favicon-32.png' %}">
     <link rel="icon" type="image/png" sizes="16x16" href="{% static 'image/favicon-16.png' %}">
     {% block extra_css %}{% endblock %}
+    {% block structured_data %}{% json_ld organization_schema %}{% endblock %}
 </head>
 <body class="{% if request.resolver_match.url_name == 'contact' %}page--contact{% else %}page--other{% endif %}">
+<a class="skip-link" href="#main-content">Skip to main content</a>
 
 <!-- Navigation -->
-<nav class="nav" id="mainNav">
+<nav class="nav" id="mainNav" aria-label="Main">
     <div class="nav__inner">
         <a href="{% url 'home' %}" class="nav__brand">
             <picture>
@@ -42,7 +53,7 @@
             <li><a href="{% url 'about' %}" class="nav__link {% if request.resolver_match.url_name == 'about' %}active{% endif %}">About</a></li>
             <li><a href="{% url 'contact' %}" class="nav__link nav__link--cta {% if request.resolver_match.url_name == 'contact' %}active{% endif %}">Contact</a></li>
         </ul>
-        <button class="nav__hamburger" id="navToggle" aria-label="Menu">
+        <button type="button" class="nav__hamburger" id="navToggle" aria-label="Menu" aria-expanded="false" aria-controls="mobileMenu">
             <span></span><span></span><span></span>
         </button>
     </div>
@@ -61,9 +72,9 @@
 {% if messages %}
 <div class="messages-container">
     {% for message in messages %}
-    <div class="message message--{{ message.tags }}">
+    <div class="message message--{{ message.tags }}" role="{% if message.level >= 40 %}alert{% else %}status{% endif %}">
         {{ message }}
-        <button class="message__close" onclick="this.parentElement.remove()">×</button>
+        <button type="button" class="message__close" data-dismiss="message" aria-label="Dismiss message">×</button>
     </div>
     {% endfor %}
 </div>
@@ -71,7 +82,7 @@
 {% endblock %}
 
 <!-- Main Content -->
-<main>
+<main id="main-content" tabindex="-1">
     {% block content %}{% endblock %}
 </main>
 

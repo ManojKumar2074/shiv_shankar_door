@@ -1,6 +1,11 @@
 {% extends 'base.html' %}
 {% load static %}
-{% block title %}Collection — Shiv Shankar Door{% endblock %}
+{% block title %}{% if current_category_label %}{{ current_category_label }} Doors — {% else %}Door Collection — {% endif %}Shiv Shankar Door{% endblock %}
+{% block description %}{% if current_category_label %}Browse our {{ current_category_label|lower }} door designs: materials, finishes and sizes, with instant price estimates.{% else %}Browse the full Shiv Shankar Door collection: main entrance, bedroom, bathroom, office, commercial and pooja room doors.{% endif %}{% endblock %}
+{% block og_title %}{% if current_category_label %}{{ current_category_label }} Doors — {% else %}Door Collection — {% endif %}Shiv Shankar Door{% endblock %}
+{% block og_description %}Browse our door designs with instant price estimates.{% endblock %}
+{% block canonical %}{{ site_url }}{% url 'gallery' %}{% if current_category %}?category={{ current_category }}{% endif %}{% endblock %}
+{% block robots %}{% if current_search or current_price_max or current_material or current_finish or doors.number > 1 %}<meta name="robots" content="noindex,follow">{% endif %}{% endblock %}
 {% block content %}
 
 <div class="page-hero page-hero--short">

@@ -1667,3 +1667,5 @@
   }
   .skip-link:focus { top: 12px; }
   .hp-field { position: absolute !important; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+
+  .form-error { color: #b3261e; font-size: 0.85rem; margin: 6px 0 0; }

@@ -4,6 +4,7 @@ import uuid
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.db import models #importing models from django.db
+from django.utils.text import slugify
 from django.templatetags.static import static
 from django.urls import reverse #importing reverse from django.urls
 
@@ -129,6 +130,10 @@ class Door(models.Model):
 
     objects = DoorQuerySet.as_manager()
 
+    # URL slug derived from the name on every save (the pk is the real identity,
+    # so old links keep working and redirect to the current slug).
+    slug        = models.SlugField(max_length=220, blank=True, editable=False)
+
     # Name of the door
     name        = models.CharField(max_length=200)
     # Category of the door
@@ -188,8 +193,18 @@ class Door(models.Model):
     def __str__(self): # String representation of the door
         return self.name
 
-    def get_absolute_url(self): # Absolute URL of the door
-        return reverse('door_detail', args=[self.pk])
+    def make_slug(self):
+        return slugify(self.name)[:200] or 'door'
+
+    def save(self, *args, **kwargs):
+        self.slug = self.make_slug()
+        update_fields = kwargs.get('update_fields')
+        if update_fields is not None and 'slug' not in update_fields:
+            kwargs['update_fields'] = [*update_fields, 'slug']
+        super().save(*args, **kwargs)
+
+    def get_absolute_url(self): # Canonical URL: /door/<pk>/<slug>/
+        return reverse('door_detail_slug', args=[self.pk, self.slug or self.make_slug()])
 
     def get_features_list(self):
         return [f.strip() for f in self.features.splitlines() if f.strip()]

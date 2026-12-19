@@ -52,7 +52,7 @@ class PhoneValidatorTests(TestCase):
 class InquiryProtectionTests(TestCase):
     def setUp(self):
         self.door = make_door()
-        self.url = reverse('door_detail', args=[self.door.pk])
+        self.url = self.door.get_absolute_url()
         self.data = {'name': 'Asha', 'phone': '9876543210', 'message': 'Need a quote'}
 
     def test_invalid_phone_is_rejected(self):

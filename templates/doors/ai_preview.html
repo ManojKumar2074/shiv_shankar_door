@@ -1,6 +1,9 @@
 {% extends 'base.html' %}
 {% load static %}
 {% block title %}AI Door Preview — Shiv Shankar Door{% endblock %}
+{% block description %}Upload a photo of your entrance and see how a Shiv Shankar Door design looks on your own home before you buy.{% endblock %}
+{% block og_title %}AI Door Preview — Shiv Shankar Door{% endblock %}
+{% block og_description %}See a door design on your own home before you buy.{% endblock %}
 
 {% block content %}
 
@@ -47,7 +50,7 @@
 
           <!-- STEP 1: Upload -->
           <div class="ai-form__step" id="step1">
-            <label class="form-label">
+            <label class="form-label" for="houseImageInput">
               <span class="ai-form__step-badge">1</span>
               Upload Your Entrance Photo
             </label>
@@ -63,6 +66,7 @@
                 <span>JPG, PNG up to 10MB</span>
               </div>
             </div>
+            <p class="form-hint" style="font-size:.85rem;margin-top:10px;">Your photo is used only to create this preview and is deleted automatically after {{ retention_days }} days.</p>
           </div>
 
           <!-- STEP 2: Draw rectangle -->
@@ -161,7 +165,7 @@
 
           <!-- Actions -->
           <div class="ai-result__actions">
-            <a href="{% url 'door_detail' preview_result.door.pk %}" class="btn btn--gold btn--lg" style="flex:1;text-align:center">
+            <a href="{{ preview_result.door.get_absolute_url }}" class="btn btn--gold btn--lg" style="flex:1;text-align:center">
               View Door Details
             </a>
             <a href="{{ whatsapp_float_url }}" target="_blank" class="btn btn--whatsapp btn--lg" style="flex:1;text-align:center">

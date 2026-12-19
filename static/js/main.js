@@ -19,8 +19,18 @@ document.addEventListener('DOMContentLoaded', () => {
     const mobileMenu = document.getElementById('mobileMenu');
     if (hamburger && mobileMenu) {
         hamburger.addEventListener('click', () => {
-            mobileMenu.classList.toggle('open');
+            const open = mobileMenu.classList.toggle('open');
             hamburger.classList.toggle('open');
+            hamburger.setAttribute('aria-expanded', String(open));
+        });
+        // Escape closes the menu and returns focus to the button.
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && mobileMenu.classList.contains('open')) {
+                mobileMenu.classList.remove('open');
+                hamburger.classList.remove('open');
+                hamburger.setAttribute('aria-expanded', 'false');
+                hamburger.focus();
+            }
         });
     }
 
@@ -47,14 +57,25 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // --- Auto-dismiss messages ---
-    const messages = document.querySelectorAll('.message');
-    messages.forEach(msg => {
-        setTimeout(() => {
-            msg.style.opacity = '0';
-            msg.style.transform = 'translateX(20px)';
-            setTimeout(() => msg.remove(), 400);
-        }, 5000);
+    // --- Messages ---
+    // Closing is delegated (no inline onclick, so a strict CSP can be enforced).
+    // Success messages fade after 12 s but stay while hovered or focused; errors
+    // and warnings stay until dismissed (WCAG 2.2.1 Timing Adjustable).
+    document.addEventListener('click', (e) => {
+        const closer = e.target.closest('[data-dismiss="message"]');
+        if (closer && closer.parentElement) closer.parentElement.remove();
+    });
+    document.querySelectorAll('.message--success').forEach(msg => {
+        let timer;
+        const arm = () => {
+            timer = setTimeout(() => {
+                msg.style.opacity = '0';
+                setTimeout(() => msg.remove(), 400);
+            }, 12000);
+        };
+        ['mouseenter', 'focusin'].forEach(ev => msg.addEventListener(ev, () => clearTimeout(timer)));
+        ['mouseleave', 'focusout'].forEach(ev => msg.addEventListener(ev, arm));
+        arm();
     });
 
     // --- File upload drag over ---

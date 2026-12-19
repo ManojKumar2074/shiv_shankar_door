@@ -21,6 +21,7 @@ from core import ratelimit
 from .models import Door, Inquiry, DoorPreview, MIN_BILLABLE_SQFT
 from .forms import InquiryForm, ContactForm, PreviewRequestForm
 from .services.preview import process_door_preview
+from .services.retention import purge_expired_previews
 
 logger = logging.getLogger(__name__)
 
@@ -157,6 +158,7 @@ def gallery(request):
         'materials':        Door.MATERIAL_CHOICES,
         'finishes':         Door.FINISH_CHOICES,
         'current_category': category,
+        'current_category_label': dict(Door.CATEGORY_CHOICES).get(category, ''),
         'current_material': material,
         'current_finish':   finish,
         'current_search':   search,
@@ -167,7 +169,7 @@ def gallery(request):
 
 
 # ── Door Detail Page ──────────────────────────────────────────────────────────
-def door_detail(request, pk):
+def door_detail(request, pk, slug=None):
     """
     Renders the detail page for a single door.
 
@@ -177,6 +179,14 @@ def door_detail(request, pk):
     - Generates a pre-filled WhatsApp message URL
     """
     door = get_object_or_404(Door, pk=pk)
+
+    # One canonical URL per door: /door/<pk>/<slug>/. Old pk-only links and
+    # stale slugs (after a rename) redirect there permanently.
+    if request.method == 'GET' and slug != door.slug:
+        target = door.get_absolute_url()
+        if request.META.get('QUERY_STRING'):
+            target += '?' + request.META['QUERY_STRING']
+        return redirect(target, permanent=True)
 
     first_cats = door.get_category_list()
     related_doors = (
@@ -222,7 +232,7 @@ def door_detail(request, pk):
                 request,
                 'Your inquiry has been received. We will contact you within 24 hours.'
             )
-            return redirect(f"{reverse('door_detail', args=[pk])}#inquiryForm")
+            return redirect(f"{door.get_absolute_url()}#inquiryForm")
     else:
         form = InquiryForm()
 
@@ -232,8 +242,35 @@ def door_detail(request, pk):
         f"?text={quote(whatsapp_msg)}"
     )
 
+    share_image = door.main_image_url
+    if share_image.startswith('/'):
+        share_image = request.build_absolute_uri(share_image)
+    canonical = request.build_absolute_uri(door.get_absolute_url())
+    product_schema = {
+        '@context': 'https://schema.org',
+        '@type': 'Product',
+        'name': door.name,
+        'description': ' '.join(door.description.split())[:300],
+        'image': [share_image],
+        'url': canonical,
+        'category': door.get_category_display(),
+        'material': door.get_material_display(),
+        'brand': {'@type': 'Brand', 'name': 'Shiv Shankar Door'},
+    }
+    if door.price_min:
+        # Only doors with a fixed price (Pooja doors) can carry a machine-readable
+        # offer; per-sq.ft doors are priced by size, so no offer is claimed.
+        product_schema['offers'] = {
+            '@type': 'Offer',
+            'priceCurrency': 'INR',
+            'price': str(door.price_min),
+            'url': canonical,
+        }
+
     context = {
         'door':          door,
+        'share_image':   share_image,
+        'product_schema': product_schema,
         'related_doors': related_doors,
         'form':          form,
         'whatsapp_url':  whatsapp_url,
@@ -286,6 +323,10 @@ def ai_preview(request):
                     preview_result = _run_preview(request, form)
                 finally:
                     _PREVIEW_SLOT.release()
+                try:
+                    purge_expired_previews()
+                except Exception:
+                    logger.exception('Expired-preview purge failed')
         else:
             for field_errors in form.errors.values():
                 for error in field_errors:
@@ -294,6 +335,7 @@ def ai_preview(request):
     context = {
         'doors': doors,
         'preview_result': preview_result,
+        'retention_days': settings.PREVIEW_RETENTION_DAYS,
     }
 
     return render(request, 'doors/ai_preview.html', context, status=status)
